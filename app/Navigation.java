@@ -17,8 +17,8 @@ final class Navigation {
     return "Favoris".equals(title) || "Applications favorites".equals(title);
   }
 
-  static int actions(boolean input, boolean movable) {
-    return input ? 1 : movable ? 3 : 2;
+  static int actions(boolean app, boolean movable) {
+    return app ? (movable ? 4 : 3) : 2;
   }
 
   static final class Position {

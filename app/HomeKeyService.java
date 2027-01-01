@@ -16,17 +16,18 @@ public final class HomeKeyService extends AccessibilityService {
     return getSharedPreferences("kame", MODE_PRIVATE).getBoolean(WAKE, false);
   }
 
-  private final Runnable wake =
-      () -> {
-        if (enabled() && getSystemService(PowerManager.class).isInteractive()) openHome();
-      };
+  private final HomeWake wake =
+      new HomeWake(
+          this::enabled,
+          () -> getSystemService(PowerManager.class).isInteractive(),
+          this::launchHome,
+          task -> main.postDelayed(task, 650),
+          main::removeCallbacks);
   private final BroadcastReceiver display =
       new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-          main.removeCallbacks(wake);
-          if (Intent.ACTION_SCREEN_ON.equals(intent.getAction()) && enabled())
-            main.postDelayed(wake, 650);
+          wake.screen(Intent.ACTION_SCREEN_ON.equals(intent.getAction()));
         }
       };
 
@@ -44,7 +45,7 @@ public final class HomeKeyService extends AccessibilityService {
 
   @Override
   public void onDestroy() {
-    main.removeCallbacks(wake);
+    wake.cancelWake();
     if (listening) unregisterReceiver(display);
     super.onDestroy();
   }
@@ -54,11 +55,10 @@ public final class HomeKeyService extends AccessibilityService {
     if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         || !GOOGLE.equals(String.valueOf(event.getPackageName()))
         || !(GOOGLE + ".home.HomeActivity").equals(String.valueOf(event.getClassName()))) return;
-    main.removeCallbacks(wake);
-    openHome();
+    wake.openHome();
   }
 
-  private void openHome() {
+  private void launchHome() {
     try {
       startActivity(
           new Intent(this, Home.class)

@@ -28,15 +28,31 @@ final class Artwork {
 
   // Only the UI thread manages demand. Workers never accumulate a backlog of old rows.
   private final LinkedHashMap<String, Item> visible = new LinkedHashMap<>();
-  private final ArrayDeque<Item> waiting = new ArrayDeque<>();
-  private final Set<String> running = new HashSet<>();
+  private final ArtworkQueue<Item> queue;
+
   private final LruCache<String, Long> failures = new LruCache<>(64);
-  private final LinkedHashMap<String, Item> later = new LinkedHashMap<>();
-  private final Runnable idle = this::prefetch;
+
   private String focus = "";
 
   Artwork(Home home) {
     this.home = home;
+    queue =
+        new ArtworkQueue<>(
+            WORKERS,
+            m -> m.art,
+            this::request,
+            idle -> ui.postDelayed(idle, 500),
+            ui::removeCallbacks,
+            () -> images.size() <= MEMORY - 4 * 1024 * 1024);
+  }
+
+  void pause() {
+    queue.pause();
+  }
+
+  void resume() {
+    queue.resume();
+    home.screen.postInvalidateOnAnimation();
   }
 
   Bitmap get(String key) {
@@ -44,7 +60,6 @@ final class Artwork {
   }
 
   void begin(Item selected) {
-    ui.removeCallbacks(idle);
     visible.clear();
     focus = selected == null ? "" : selected.art;
     warm(selected);
@@ -55,54 +70,20 @@ final class Artwork {
   }
 
   void display() {
-    if (workers.isShutdown()) return;
-    // Consume each row once per refresh, even if it exceeds the cache capacity.
-    waiting.clear();
-    waiting.addAll(visible.values());
-    later.keySet().removeAll(visible.keySet());
-    pump();
-  }
-
-  private void pump() {
-    while (running.size() < WORKERS && !waiting.isEmpty()) request(waiting.removeFirst());
-    scheduleIdle();
+    queue.display(visible);
   }
 
   void preload(List<Item> items) {
-    later.clear();
-    for (Item m : items) {
-      if (later.size() >= 12) break;
-      if (!m.art.isEmpty() && !visible.containsKey(m.art)) later.putIfAbsent(m.art, m);
-    }
-    scheduleIdle();
-  }
-
-  private void scheduleIdle() {
-    ui.removeCallbacks(idle);
-    if (!workers.isShutdown() && running.isEmpty() && !later.isEmpty()) ui.postDelayed(idle, 500);
-  }
-
-  private void prefetch() {
-    if (workers.isShutdown() || home.isFinishing() || home.isDestroyed()) return;
-    // Leave room for the visible rows. Start at most one speculative read per idle period.
-    if (images.size() > MEMORY - 4 * 1024 * 1024) {
-      later.clear();
-      return;
-    }
-    Iterator<Item> it = later.values().iterator();
-    while (it.hasNext()) {
-      Item next = it.next();
-      it.remove();
-      if (request(next)) break;
-    }
+    queue.preload(items, visible.keySet());
   }
 
   private boolean request(Item m) {
     String key = m.art;
-    if (running.contains(key) || images.get(key) != null) return false;
+    if (workers.isShutdown() || home.isFinishing() || home.isDestroyed() || images.get(key) != null)
+      return false;
     Long retry = failures.get(key);
     if (retry != null && retry > SystemClock.uptimeMillis()) return false;
-    running.add(key);
+
     workers.execute(
         () -> {
           Bitmap result = null;
@@ -117,7 +98,6 @@ final class Artwork {
   }
 
   private void complete(String key, Bitmap bitmap) {
-    running.remove(key);
     if (workers.isShutdown() || home.isDestroyed() || home.isFinishing()) return;
     if (bitmap == null) {
       failures.put(key, SystemClock.uptimeMillis() + 30000L);
@@ -125,12 +105,13 @@ final class Artwork {
       failures.remove(key);
       images.get(focus);
       images.put(key, bitmap);
-      if (visible.containsKey(key)) home.screen.postInvalidateOnAnimation();
+      if (queue.isActive() && visible.containsKey(key)) home.screen.postInvalidateOnAnimation();
     }
-    pump();
+    queue.complete(key);
   }
 
   void shutdownNow() {
+    pause();
     workers.shutdownNow();
     ui.removeCallbacksAndMessages(null);
     images.evictAll();

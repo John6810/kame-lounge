@@ -91,14 +91,16 @@ public class Home extends Activity {
 
     String sub() {
       if (cachedSub != null) return cachedSub;
-      return cachedSub =
+      String episode =
+          ep.isEmpty() ? "" : (season.isEmpty() ? "" : "S" + season + "  ") + "Ép. " + ep;
+      String status =
           kind == 2
               ? "Nouvel épisode"
               : kind == 1
                   ? "À suivre"
-                  : pos > 0
-                      ? join(ep.isEmpty() ? "" : "Ép. " + ep, time(pos) + " / " + time(len))
-                      : join(label(), year);
+                  : pos > 0 ? (len > 0 ? time(pos) + " / " + time(len) : time(pos)) : "";
+      return cachedSub =
+          !episode.isEmpty() || !status.isEmpty() ? join(episode, status) : join(label(), year);
     }
   }
 
@@ -123,6 +125,7 @@ public class Home extends Activity {
   }
 
   boolean blocked;
+  private boolean readFailed; // Single-threaded catalog executor only.
 
   String seasonOf(String d) {
     if (!d.matches("\\d{4}-\\d{2}.*")) return "";
@@ -140,10 +143,16 @@ public class Home extends Activity {
                 null,
                 null,
                 null)) {
-      while (c != null && c.moveToNext()) {
+      if (c == null) {
+        readFailed = true;
+        return;
+      }
+      while (c.moveToNext()) {
         Item m = new Item();
         m.pkg = col(c, "package_name");
         if (!Arrays.asList(J, C, A).contains(m.pkg)) continue;
+        m.providerId = col(c, "internal_provider_id");
+        m.contentId = col(c, "content_id");
         m.title = col(c, "title");
         m.link = col(c, "intent_uri");
         if (m.title.isEmpty() || m.link.isEmpty()) continue;
@@ -177,27 +186,83 @@ public class Home extends Activity {
         records.add(m);
       }
     } catch (Exception e) {
-      blocked = true;
+      readFailed = true;
     }
   }
 
-  SharedPreferences prefs;
+  SharedPreferences prefs, global;
+  HomeLayout layout;
+  int profile;
+  Catalog.Index catalogIndex = new Catalog.Index(Collections.emptyList());
+  Catalog.Selection selection = catalogIndex.resolve(Collections.emptySet());
+
+  void selectProfile(int slot) {
+    profile = HomeLayout.profile(slot);
+    prefs = getSharedPreferences(HomeLayout.file(profile), MODE_PRIVATE);
+    layout = new HomeLayout(prefs.getString("rows22", ""), prefs.getString("pins22", ""));
+    navigation = new Navigation();
+    query = "";
+    filter = 0;
+    resolveList();
+  }
+
+  String profileName(int slot) {
+    return slot == 0 ? "Commun" : global.getString("name" + slot, "Profil " + slot);
+  }
+
+  void resolveList() {
+    // Keep V2.1's data intact for a possible return to that release.
+    boolean migrated = prefs.contains("list22");
+    Set<String> stored = prefs.getStringSet(migrated ? "list22" : "list", Collections.emptySet());
+    selection = catalogIndex.resolve(stored, blocked);
+    if (!loading && !blocked && (!migrated || !stored.equals(selection.stored))) saveList();
+  }
+
+  void saveList() {
+    prefs.edit().putStringSet("list22", selection.stored).apply();
+  }
+
+  List<Item> pinned() {
+    Map<String, Item> available = new HashMap<>();
+    for (Item a : apps) available.put(identity(a), a);
+    for (Item a : inputs) available.put(identity(a), a);
+    List<Item> result = new ArrayList<>();
+    for (String id : layout.pins) if (available.containsKey(id)) result.add(available.get(id));
+    return result;
+  }
+
+  void pin(Item m) {
+    boolean added = layout.togglePin(identity(m));
+    prefs.edit().putString("pins22", layout.encodePins()).apply();
+    if (added && page != 0 && !layout.hidden.contains(HomeLayout.Shelf.PINS))
+      navigation.page(0).row = new Navigation.Position(0, HomeLayout.Shelf.PINS.label);
+    toast(
+        !added
+            ? "Détaché de l’accueil"
+            : layout.hidden.contains(HomeLayout.Shelf.PINS)
+                ? "Épinglé • Rangée masquée dans Réglages"
+                : "Épinglé à l’accueil");
+    restoreRows();
+  }
 
   List<String> order(String name) {
-    return new ArrayList<>(
-        Arrays.asList(
-            prefs
-                .getString(
-                    name,
-                    name.equals("fav")
-                        ? J
-                            + ","
-                            + C
-                            + ","
-                            + A
-                            + ",com.google.android.youtube.tv,com.netflix.ninja,com.disney.disneyplus"
-                        : "")
-                .split(",")));
+    List<String> result =
+        new ArrayList<>(
+            Arrays.asList(
+                prefs
+                    .getString(
+                        name,
+                        name.equals("fav")
+                            ? J
+                                + ","
+                                + C
+                                + ","
+                                + A
+                                + ",com.google.android.youtube.tv,com.netflix.ninja,com.disney.disneyplus"
+                            : "")
+                    .split(",")));
+    result.removeAll(Collections.singleton(""));
+    return result;
   }
 
   List<Item> ordered(String name) {
@@ -207,12 +272,15 @@ public class Home extends Activity {
   }
 
   void load() {
-    blocked = false;
+    readFailed = false;
     List<Item> records = new ArrayList<>();
     read(records, true);
     read(records, false);
     List<Item> catalog = new ArrayList<>();
-    for (List<Item> sources : Catalog.groups(records)) {
+    List<List<Item>> groups = Catalog.groups(records);
+    // Index all raw aliases before decorating a representative with data from other sources.
+    Catalog.Index index = new Catalog.Index(records);
+    for (List<Item> sources : groups) {
       Item p = sources.get(0);
       p.sources = sources;
       for (Item m : sources) {
@@ -258,6 +326,7 @@ public class Home extends Activity {
       }
     } catch (Exception ignored) {
     }
+    boolean failed = readFailed;
     runOnUiThread(
         () -> {
           if (isDestroyed()) return;
@@ -265,6 +334,9 @@ public class Home extends Activity {
           apps = ap;
           inputs = in;
           loading = false;
+          blocked = failed;
+          catalogIndex = index;
+          resolveList();
           restoreRows();
           preload();
         });
@@ -334,13 +406,14 @@ public class Home extends Activity {
   String[] keyboard = {"ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ0", "123456789"};
   List<Row> rows = new ArrayList<>();
   int page, menu, row, zone, action, ky, kx, filter, source, detailAction, scroll;
-  boolean loading = true, detail, expanded, moving;
+  boolean loading = true, detail, expanded;
+  FavoriteMove<Item> move;
   String query = "";
   long changed;
   Screen screen;
 
   Set<String> saved() {
-    return new LinkedHashSet<>(prefs.getStringSet("list", Collections.emptySet()));
+    return selection.keys;
   }
 
   void add(String s, List<Item> l, boolean t) {
@@ -384,33 +457,44 @@ public class Home extends Activity {
   void rebuild() {
     rows.clear();
     row = 0;
-    if (!loading && !blocked && !library.isEmpty() && !prefs.getBoolean("catalog21", false)) {
-      List<Item> sources = new ArrayList<>();
-      for (Item item : library) sources.addAll(item.sources);
-      prefs
-          .edit()
-          .putStringSet("list", Catalog.migrate(saved(), sources))
-          .putBoolean("catalog21", true)
-          .apply();
-    }
     Set<String> keys = saved();
     switch (page) {
       case 0:
-        shelf("Reprendre", i -> i.kind == 0, false);
-        List<Item> upcoming = new ArrayList<>();
-        for (Item group : library)
-          for (Item src : group.sources)
-            if (src.kind > 0) {
-              src.sources = group.sources;
-              upcoming.add(src);
+        for (HomeLayout.Shelf shelf : layout.order) {
+          if (layout.hidden.contains(shelf)) continue;
+          switch (shelf) {
+            case PINS:
+              add(shelf.label, pinned(), false);
               break;
-            }
-        upcoming.sort((a, b) -> Long.compare(b.date, a.date));
-        add("À suivre et nouveaux épisodes", upcoming, false);
-        add("Pour toi", recommended(), true);
-        shelf("Ma liste", i -> keys.contains(i.key), true);
-        shelf("Toute la bibliothèque", i -> true, true);
-        add("Applications favorites", ordered("fav"), false);
+            case RESUME:
+              shelf(shelf.label, i -> i.kind == 0, false);
+              break;
+            case NEXT:
+              List<Item> upcoming = new ArrayList<>();
+              for (Item group : library)
+                for (Item src : group.sources)
+                  if (src.kind > 0) {
+                    src.sources = group.sources;
+                    upcoming.add(src);
+                    break;
+                  }
+              upcoming.sort((a, b) -> Long.compare(b.date, a.date));
+              add(shelf.label, upcoming, false);
+              break;
+            case PICKS:
+              add(shelf.label, recommended(), true);
+              break;
+            case LIST:
+              shelf(shelf.label, i -> keys.contains(i.key), true);
+              break;
+            case ALL:
+              shelf(shelf.label, i -> true, true);
+              break;
+            case FAVORITES:
+              add(shelf.label, ordered("fav"), false);
+              break;
+          }
+        }
         break;
       case 1:
         shelf("Animes en cours", i -> i.anime() && i.kind == 0, false);
@@ -449,7 +533,7 @@ public class Home extends Activity {
       case 4:
         shelf("Ma liste", i -> keys.contains(i.key), true);
         add(
-            keys.isEmpty() ? "Ta liste est vide  •  Suggestions" : "À découvrir",
+            selection.stored.isEmpty() ? "Ta liste est vide  •  Suggestions" : "À découvrir",
             recommended(),
             true);
         break;
@@ -515,7 +599,7 @@ public class Home extends Activity {
     screen.invalidate();
   }
 
-  final Navigation navigation = new Navigation();
+  Navigation navigation = new Navigation();
 
   String identity(Item i) {
     return i == null ? "" : i.app ? "app:" + i.pkg : i.input ? "input:" + i.id : "media:" + i.key;
@@ -546,36 +630,62 @@ public class Home extends Activity {
   }
 
   void restoreRows() {
+    cancelMove();
     String selected = identity(item());
-    String previousLink = detail && item() != null ? item().sources.get(source).link : null;
+    Item previous = detail && item() != null ? item().sources.get(source) : null;
     remember();
     rebuild();
     restorePositions();
     if (item() == null || !selected.equals(identity(item()))) {
-      detail = expanded = moving = false;
+      detail = expanded = false;
       if (zone == 3) zone = 0;
       return;
     }
-    moving = moving && canMove();
+
     if (detail) {
       source = limit(source, item().sources.size());
       for (int k = 0; k < item().sources.size(); k++)
-        if (item().sources.get(k).link.equals(previousLink)) {
+        if (sameSource(item().sources.get(k), previous)) {
           source = k;
           break;
         }
       refresh();
       detailAction = limit(detailAction, item().desc.isEmpty() ? 2 : 3);
     }
-    if (zone == 3) action = limit(action, Navigation.actions(item().input, canMove()));
+    if (zone == 3) action = limit(action, actionCount());
+  }
+
+  boolean sameSource(Item a, Item b) {
+    return b != null
+        && a.pkg.equals(b.pkg)
+        && a.link.equals(b.link)
+        && a.type == b.type
+        && a.season.equals(b.season)
+        && a.ep.equals(b.ep);
+  }
+
+  int actionCount() {
+    return Navigation.actions(item().app, canMove());
+  }
+
+  void cancelMove() {
+    if (move == null) return;
+    Row r = current();
+    if (r != null && r.list == move.preview()) {
+      r.list = move.original();
+      r.index = move.startIndex;
+    }
+    move = null;
   }
 
   void go(int n) {
+    cancelMove();
+    settings = GENERAL;
     remember();
     page = menu = n;
     zone = n == 7 ? 2 : 0;
     action = ky = kx = 0;
-    detail = expanded = moving = false;
+    detail = expanded = false;
     rebuild();
     restorePositions();
   }
@@ -585,10 +695,9 @@ public class Home extends Activity {
   }
 
   void toggle(Item m) {
-    Set<String> keys = saved();
-    boolean added = keys.add(m.key);
-    if (!added) keys.remove(m.key);
-    prefs.edit().putStringSet("list", keys).apply();
+    boolean added = !saved().contains(m.key);
+    selection = selection.toggle(m.key);
+    saveList();
     toast(added ? "Ajouté à ma liste" : "Retiré de ma liste");
     if (page == 4 || page == 0) {
       detail = false;
@@ -657,9 +766,125 @@ public class Home extends Activity {
     }
   }
 
+  static final int GENERAL = 0, PROFILES = 1, ROWS = 2;
+  static final String[] OPTIONS = {"large", "motion", "compact", "roomy", HomeKeyService.WAKE};
+  static final String[] SETTINGS = {
+    "Profils locaux",
+    "Rangées de l’accueil",
+    "Texte agrandi",
+    "Animations",
+    "Menu rétractable",
+    "Affiches grand format",
+    "Toujours afficher KAME au réveil",
+    "Réglages de la TV"
+  };
+  int settings;
+
+  void showPanel(int panel) {
+    settings = panel;
+    zone = 0;
+    action = panel == PROFILES ? profile : 0;
+  }
+
+  void editLayout() {
+    go(8);
+    showPanel(ROWS);
+  }
+
+  void renameProfile() {
+    final int slot = profile;
+    if (slot == 0) return;
+    android.widget.EditText text = new android.widget.EditText(this);
+    text.setSingleLine(true);
+    text.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(18)});
+    text.setText(profileName(slot));
+    text.selectAll();
+    new AlertDialog.Builder(this)
+        .setTitle("Nom du profil")
+        .setView(text)
+        .setNegativeButton("Annuler", null)
+        .setPositiveButton(
+            "Enregistrer",
+            (dialog, button) -> {
+              String name = text.getText().toString().trim();
+              if (name.isEmpty() || name.equalsIgnoreCase("Commun")) {
+                toast("Choisis un nom personnel");
+                return;
+              }
+              for (int i = 1; i < HomeLayout.PROFILES; i++) {
+                if (i != slot && name.equalsIgnoreCase(profileName(i))) {
+                  toast("Nom déjà utilisé");
+                  return;
+                }
+              }
+              global.edit().putString("name" + slot, name).apply();
+              refresh();
+            })
+        .show();
+  }
+
+  int optionCount() {
+    if (settings == ROWS) return layout.order.size() + 1;
+    if (settings == PROFILES) return HomeLayout.PROFILES + (profile > 0 ? 1 : 0);
+    return SETTINGS.length;
+  }
+
+  boolean option(int index) {
+    String key = OPTIONS[index - 2];
+    return (HomeKeyService.WAKE.equals(key) ? global : prefs).getBoolean(key, index < 5);
+  }
+
+  void settingsKey(int dx, int dy, boolean ok) {
+    action = limit(action + dy, optionCount());
+    if (settings == ROWS) {
+      if (action < layout.order.size()) {
+        if (dx != 0) action = layout.move(action, dx);
+        else if (ok) layout.toggle(action);
+        else return;
+      } else if (ok) {
+        layout.resetRows();
+        action = 0;
+        toast("Disposition rétablie • Épinglés conservés");
+      } else return;
+      prefs.edit().putString("rows22", layout.encodeRows()).apply();
+      navigation.page(0).row = null;
+      return;
+    }
+    if (dx < 0) {
+      if (settings != GENERAL) back();
+      else zone = 1;
+      return;
+    }
+    if (!ok) return;
+    if (settings == PROFILES) {
+      if (action == HomeLayout.PROFILES) renameProfile();
+      else {
+        selectProfile(action);
+        global.edit().putInt("profile22", profile).apply();
+        go(0);
+        toast("Profil • " + profileName(profile));
+      }
+    } else if (action == 0) showPanel(PROFILES);
+    else if (action == 1) showPanel(ROWS);
+    else if (action == SETTINGS.length - 1) {
+      try {
+        startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+      } catch (RuntimeException unavailable) {
+        toast("Réglages système indisponibles");
+      }
+    } else {
+      String key = OPTIONS[action - 2];
+      SharedPreferences file = HomeKeyService.WAKE.equals(key) ? global : prefs;
+      file.edit().putBoolean(key, !option(action)).apply();
+    }
+  }
+
   void back() {
-    if (moving) moving = false;
-    else if (expanded) expanded = false;
+    if (move != null) cancelMove();
+    else if (page == 8 && settings != GENERAL && zone != 1) {
+      action = settings == ROWS ? 1 : 0;
+      settings = GENERAL;
+    } else if (expanded) expanded = false;
     else if (detail) detail = false;
     else if (zone == 3) zone = 0;
     else if (page == 7 && zone == 0) zone = 2;
@@ -698,8 +923,8 @@ public class Home extends Activity {
       go(7);
       return true;
     }
-    if (k == KEYCODE_MENU && m != null && !m.input && zone == 0 && !moving && !expanded) {
-      if (m.app) showActions();
+    if (k == KEYCODE_MENU && m != null && zone == 0 && move == null && !expanded) {
+      if (m.app || m.input) showActions();
       else toggle(m);
       return true;
     }
@@ -731,20 +956,7 @@ public class Home extends Activity {
       return true;
     }
     if (page == 8) {
-      if (dx < 0) zone = 1;
-      action = limit(action + dy, 6);
-      if (ok) {
-        if (action == 5) {
-          try {
-            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
-          } catch (Exception ignored) {
-          }
-        } else {
-          String key =
-              new String[] {"large", "motion", "compact", "roomy", HomeKeyService.WAKE}[action];
-          prefs.edit().putBoolean(key, !prefs.getBoolean(key, action < 3)).apply();
-        }
-      }
+      settingsKey(dx, dy, ok);
       return true;
     }
     if (page == 7 && zone == 2) {
@@ -770,28 +982,23 @@ public class Home extends Activity {
       return true;
     }
     if (m == null) {
-      if (page == 7) zone = 2;
+      if (page == 0 && ok && !loading) editLayout();
+      else if (page == 7) zone = 2;
       else zone = 1;
       return true;
     }
-    if (moving) {
+    if (move != null) {
       if (ok) {
-        moving = false;
-        return true;
-      }
-      int target = limit(r.index + dx, r.list.size());
-      if (target == r.index) return true;
-      Collections.swap(r.list, r.index, target);
-      r.index = target;
-      List<String> ord = new ArrayList<>();
-      for (Item a : r.list) ord.add(a.pkg);
-      prefs.edit().putString("fav", String.join(",", ord)).apply();
+        prefs.edit().putString("fav", String.join(",", move.commit())).apply();
+        move = null;
+        toast("Ordre des favoris enregistré");
+      } else r.index = move.step(dx);
       return true;
     }
     if (zone == 3) {
       if (dy > 0) zone = 0;
       else if (dx < 0 && action == 0) zone = 1;
-      else action = limit(action + dx, Navigation.actions(m.input, canMove()));
+      else action = limit(action + dx, actionCount());
       if (ok) {
         zone = 0;
         if (action == 0) open(m);
@@ -803,7 +1010,10 @@ public class Home extends Activity {
           toast(added ? "Ajouté aux favoris" : "Retiré des favoris");
           restoreRows();
         } else if (action == 1 && !m.input) toggle(m);
-        else if (action == 2 && canMove()) moving = true;
+        else if (action == 2 && canMove()) {
+          move = new FavoriteMove<>(order("fav"), r.list, r.index, a -> a.pkg);
+          r.list = move.preview();
+        } else if (m.app || m.input) pin(m);
       }
       return true;
     }
@@ -842,7 +1052,7 @@ public class Home extends Activity {
   final Navigation.Hold hold = new Navigation.Hold();
 
   String focusedCard() {
-    if (zone != 0 || detail || moving || page == 7 || item() == null || item().input) return "";
+    if (zone != 0 || detail || move != null || page == 7 || item() == null) return "";
     return page + "/" + current().title + "/" + identity(item());
   }
 
@@ -898,7 +1108,8 @@ public class Home extends Activity {
 
   protected void onCreate(Bundle b) {
     super.onCreate(b);
-    prefs = getSharedPreferences("kame", 0);
+    global = getSharedPreferences(HomeLayout.file(0), MODE_PRIVATE);
+    selectProfile(global.getInt("profile22", 0));
     screen = new Screen();
     setContentView(screen);
     data.execute(this::loadLogos);
@@ -907,9 +1118,12 @@ public class Home extends Activity {
 
   protected void onResume() {
     super.onResume();
+    refresh();
+    preload();
+    pool.resume();
     if (checkSelfPermission("android.permission.READ_TV_LISTINGS") != 0
-        && !prefs.getBoolean("asked", false)) {
-      prefs.edit().putBoolean("asked", true).apply();
+        && !global.getBoolean("asked", false)) {
+      global.edit().putBoolean("asked", true).apply();
       requestPermissions(new String[] {"android.permission.READ_TV_LISTINGS"}, 31);
     } else data.execute(this::load);
   }
@@ -917,6 +1131,14 @@ public class Home extends Activity {
   public void onRequestPermissionsResult(int req, String[] p, int[] g) {
     super.onRequestPermissionsResult(req, p, g);
     if (req == 31) data.execute(this::load);
+  }
+
+  @Override
+  protected void onStop() {
+    pool.pause();
+    cancelHold();
+    cancelMove();
+    super.onStop();
   }
 
   protected void onDestroy() {
@@ -956,7 +1178,7 @@ public class Home extends Activity {
 
     int left;
     boolean compact, large;
-    final String[] symbols = {"⌂", "★", "▶", "▤", "♡", "▦", "↗", "⌕", "⚙"};
+
     final Map<String, List<String>> texts = new LinkedHashMap<>();
     final RectF target = new RectF();
     final Path clip = new Path();
@@ -1040,7 +1262,7 @@ public class Home extends Activity {
       String cacheKey = width + "|" + size + "|" + s;
       if (texts.containsKey(cacheKey)) return texts.get(cacheKey);
       p.setTextSize(size);
-      p.setTypeface(normal);
+      p.setTypeface(size >= 19 ? bold : normal);
       List<String> l = new ArrayList<>();
       s = s.replace('\n', ' ').trim();
       while (!s.isEmpty()) {
@@ -1070,7 +1292,7 @@ public class Home extends Activity {
     }
 
     void pill(String s, int x, int y, int w, boolean on) {
-      if (access.active && (detail ? y >= 448 : page == 8 || y < 448)) {
+      if (access.active && move == null && (detail ? y >= 448 : y < 448)) {
         if (detail) {
           int a = (y - 448) / 53;
           access.add(
@@ -1101,23 +1323,8 @@ public class Home extends Activity {
                 kx = i;
                 activate();
               });
-        } else if (page == 8) {
-          int a = (y - 160) / 66;
-          access.add(
-              300 + a,
-              s,
-              x,
-              y,
-              w,
-              42,
-              on,
-              () -> {
-                zone = 0;
-                action = a;
-                activate();
-              });
         } else {
-          int a = x == 212 ? 0 : x == 398 ? 1 : 2;
+          int a = x == 212 ? 0 : x == 398 ? 1 : x == 616 ? 2 : 3;
           access.add(
               100 + a,
               s,
@@ -1245,7 +1452,7 @@ public class Home extends Activity {
       for (int j = 0; j < n && r.start() + j < r.list.size(); j++) {
         int i = r.start() + j;
         int x = 212 - left + j * (w + 14);
-        if (access.active && !detail) {
+        if (access.active && !detail && move == null) {
           Item m = preferred(r.list.get(i));
           access.add(
               10000 + index * 1000 + i,
@@ -1276,15 +1483,85 @@ public class Home extends Activity {
       }
     }
 
+    String listNotice() {
+      if (selection.ambiguous == 0 && selection.missing == 0) return "";
+      return join(
+              selection.ambiguous > 0
+                  ? selection.ambiguous + " en attente (plusieurs éditions)"
+                  : "",
+              selection.missing > 0
+                  ? selection.missing
+                      + (selection.missing == 1 ? " titre indisponible" : " titres indisponibles")
+                  : "")
+          + ". Nouvelle vérification au prochain chargement.";
+    }
+
+    void moveControls(Item m) {
+      Row r = current();
+      String position = m.title + ", position " + (r.index + 1) + " sur " + r.list.size();
+      txt(
+          "Position " + (r.index + 1) + " sur " + r.list.size() + "   •   Favoris",
+          212,
+          177,
+          19,
+          gold,
+          600);
+      int[] keys = {KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_DPAD_CENTER, KEYCODE_BACK};
+      String[] labels = {"←  Gauche", "Droite  →", "Enregistrer", "Annuler"};
+      for (int i = 0; i < keys.length; i++) {
+        int x = 212 + i * 163;
+        int key = keys[i];
+        boolean enabled = (i != 0 || r.index > 0) && (i != 1 || r.index + 1 < r.list.size());
+        box(x, 222, 150, 42, 12, enabled ? 0xdf233148 : panel);
+        txt(labels[i], x + 16, 250, 18, !enabled ? 0xff778499 : i == 2 ? gold : white, 125);
+        if (enabled)
+          access.add(
+              410 + i,
+              join(position, labels[i]),
+              x - left,
+              222,
+              150,
+              42,
+              i == 2,
+              () -> {
+                if (move != null && current() == r) {
+                  press(key, 0);
+                  refresh();
+                }
+              });
+      }
+    }
+
     void hero(Item m) {
       if (m == null) {
         txt(
-            loading ? "Chargement…" : blocked ? "Catalogue indisponible" : "Aucun titre disponible",
-            211,
+            loading
+                ? "Chargement…"
+                : page == 0
+                    ? "Aucune rangée à afficher"
+                    : blocked ? "Catalogue indisponible" : "Aucun titre disponible",
+            211 - left,
             190,
             30,
             white,
             970);
+        if (!loading && page == 0) {
+          txt("OK   Personnaliser les rangées de l’accueil", 211 - left, 245, 20, gold, 950);
+          if (!detail)
+            access.add(
+                520,
+                "Personnaliser les rangées de l’accueil",
+                211 - left,
+                210,
+                620,
+                52,
+                zone == 0,
+                () -> {
+                  editLayout();
+                  refresh();
+                });
+        }
+        if (!loading && page == 4) lines(listNotice(), 211 - left, 245, 850, 19, 3);
         return;
       }
       Bitmap b = images.get(m.art);
@@ -1323,13 +1600,22 @@ public class Home extends Activity {
           750);
       txt(m.title, 209, 105, m.title.length() > 29 ? 29 : 43, white, 688);
       txt(m.app ? "" : m.input ? m.extra : m.meta(), 212, 141, 19, white, 650);
-      String desc = m.app ? "Maintiens OK pour gérer tes favoris" : m.input ? "" : m.desc;
+      if (move != null) {
+        moveControls(m);
+        c.restore();
+        return;
+      }
+      String desc =
+          m.app
+              ? "Maintiens OK pour gérer tes favoris ou épingler cette appli"
+              : m.input ? "Maintiens OK pour épingler ou détacher cette entrée" : m.desc;
       if (blocked && page == 0 && library.isEmpty())
         desc =
             "Autorise l’accès aux programmes TV dans les réglages Android pour afficher les"
                 + " titres.";
-      else if (page == 4 && saved().isEmpty())
+      else if (page == 4 && selection.stored.isEmpty())
         desc = "Sélectionne un titre puis appuie sur Menu ou utilise le bouton + Ma liste.";
+      if (page == 4) desc = first(listNotice(), desc);
       lines(desc, 212, 177, 550, 17, 2);
       pill(
           m.input ? "Afficher l’entrée" : m.app ? "Ouvrir" : "Voir la fiche",
@@ -1347,6 +1633,15 @@ public class Home extends Activity {
             205,
             zone == 3 && action == 1);
       if (m.app && canMove()) pill("Déplacer", 616, 222, 122, zone == 3 && action == 2);
+      if (m.app || m.input) {
+        int x = m.input ? 398 : canMove() ? 750 : 616;
+        pill(
+            layout.pins.contains(identity(m)) ? "Détacher" : "Épingler",
+            x,
+            222,
+            145,
+            zone == 3 && action == actionCount() - 1);
+      }
       c.restore();
     }
 
@@ -1371,6 +1666,7 @@ public class Home extends Activity {
     }
 
     void sheet(Item m) {
+      Item s = m.sources.get(source);
       box(0, 0, 1280, 720, 0, 0xe4050910);
       box(89, 52, 1102, 616, 26, panel);
       if (access.active) {
@@ -1400,9 +1696,9 @@ public class Home extends Activity {
                 refresh();
               });
         else if (m.sources.size() > 1)
-          access.add(
+          access.addSource(
               592,
-              "Source suivante",
+              SourceLabel.format(s.provider(), s.season, s.ep, source, m.sources.size()),
               483,
               395,
               620,
@@ -1419,7 +1715,6 @@ public class Home extends Activity {
         txt("↑ ↓  Lire     Retour  Fermer", 146, 631, 18, gold, 800);
         return;
       }
-      Item s = m.sources.get(source);
       Bitmap b = images.get(s.art);
       if (b == null && s.art.isEmpty()) b = images.get(m.art);
       art(b, 123, 97, 317, 520, true);
@@ -1476,6 +1771,236 @@ public class Home extends Activity {
         txt(l.get(i), 483, 155 + i * 34, 30, white, 663);
     }
 
+    String optionName(int i) {
+      if (settings == GENERAL) return SETTINGS[i];
+      if (settings == PROFILES)
+        return i == HomeLayout.PROFILES ? "Renommer le profil actif" : profileName(i);
+      if (i == layout.order.size()) return "Rétablir la disposition par défaut";
+      return (i + 1) + "     " + layout.order.get(i).label;
+    }
+
+    String optionValue(int i) {
+      if (settings == PROFILES) return i == profile ? "Actif" : "";
+      if (settings == ROWS)
+        return i == layout.order.size()
+            ? ""
+            : layout.hidden.contains(layout.order.get(i)) ? "Masquée" : "Visible";
+      if (i == 0) return profileName(profile);
+      if (i == 1) return (layout.order.size() - layout.hidden.size()) + " / " + layout.order.size();
+      if (i == SETTINGS.length - 1) return "›";
+      return option(i) ? "Oui" : "Non";
+    }
+
+    String help() {
+      if (settings == ROWS) {
+        if (action == layout.order.size())
+          return "Retrouve l’ordre initial et affiche toutes les rangées. Tes épingles et tes"
+              + " favoris sont conservés.";
+        return "Gauche et droite déplacent la rangée. Appuie sur OK pour la masquer ou la"
+            + " réafficher. Elle apparaîtra dès qu’elle aura du contenu.";
+      }
+      if (settings == PROFILES || action == 0)
+        return "Chaque profil garde sa liste, ses favoris, ses épingles et ses réglages. La reprise"
+            + " des vidéos reste partagée via Android TV.";
+      switch (action) {
+        case 1:
+          return "Choisis l’ordre des rangées et masque celles que tu ne regardes pas. Maintiens OK"
+              + " sur une appli ou une entrée pour l’épingler.";
+        case 2:
+          return "Agrandis les libellés, les résumés et les informations sous les affiches.";
+        case 3:
+          return "Active le fondu des images et le léger zoom sur la carte sélectionnée.";
+        case 4:
+          return "Réduis le menu aux icônes lorsque tu parcours les rangées. Retour affiche tous"
+              + " les noms.";
+        case 5:
+          return "Affiche cinq grandes affiches par rangée au lieu de sept.";
+        case 6:
+          return "Ce réglage concerne tous les profils. Le service d’accessibilité KAME • Bouton"
+              + " Home doit être actif sur la TV.";
+        default:
+          return "Ouvre les paramètres système Android TV.";
+      }
+    }
+
+    void settingsPanel() {
+      String heading =
+          settings == GENERAL ? "Réglages" : settings == ROWS ? SETTINGS[1] : SETTINGS[0];
+      txt(
+          settings == GENERAL ? "KAME    /    2.2" : "RÉGLAGES    /    KAME",
+          224,
+          52,
+          16,
+          gold,
+          510);
+      txt(heading, 222, 103, 37, white, 850);
+      for (int i = 0; i < optionCount(); i++) {
+        int y = 139 + i * 61;
+        boolean on = zone == 0 && action == i;
+        String name = optionName(i), value = optionValue(i);
+        box(222, y, 581, 51, 12, on ? gold : panel);
+        txt(name, 242, y + 33, 19, on ? ink : white, value.isEmpty() ? 536 : 381);
+        txt(value, 643, y + 33, 17, on ? ink : muted, 145);
+        final int index = i;
+        if (settings == ROWS && i < layout.order.size()) {
+          access.add(
+              320 + i,
+              join(name, value, "Sélectionner pour déplacer"),
+              222,
+              y,
+              391,
+              51,
+              on,
+              () -> {
+                zone = 0;
+                action = index;
+                refresh();
+              });
+          String verb = layout.hidden.contains(layout.order.get(i)) ? "Afficher" : "Masquer";
+          access.add(
+              360 + i,
+              verb + " " + layout.order.get(i).label,
+              613,
+              y,
+              190,
+              51,
+              false,
+              () -> {
+                zone = 0;
+                action = index;
+                activate();
+              });
+          continue;
+        }
+        access.add(
+            300 + 10 * settings + i,
+            join(name, value, on ? help() : ""),
+            222,
+            y,
+            581,
+            51,
+            on,
+            () -> {
+              zone = 0;
+              action = index;
+              activate();
+            });
+      }
+      box(836, 139, 395, 478, 20, 0xff111e30);
+      box(864, 168, 43, 4, 2, gold);
+      txt("PROFIL ACTIF", 865, 207, 15, muted, 320);
+      txt(profileName(profile), 864, 249, 30, white, 335);
+      box(865, 275, 334, 1, 0, 0xff334358);
+      lines(help(), 865, 318, 321, 19, 8);
+      if (settings == ROWS && action < layout.order.size()) {
+        for (int d : new int[] {-1, 1}) {
+          int x = d < 0 ? 864 : 1037;
+          boolean can = action + d >= 0 && action + d < layout.order.size();
+          String label = d < 0 ? "←  Monter" : "→  Descendre";
+          box(x, 544, 159, 45, 10, can ? 0xff263c55 : panel);
+          txt(label, x + 17, 573, 18, can ? gold : muted, 140);
+          if (can)
+            access.add(
+                350 + d,
+                label + " " + layout.order.get(action).label,
+                x,
+                544,
+                159,
+                45,
+                false,
+                () -> {
+                  settingsKey(d, 0, false);
+                  refresh();
+                });
+        }
+      } else {
+        String note =
+            settings == PROFILES
+                ? "OK     " + (action == HomeLayout.PROFILES ? "Renommer" : "Choisir ce profil")
+                : settings == ROWS
+                    ? "OK     Rétablir"
+                    : action < 2 || action == SETTINGS.length - 1
+                        ? "OK     Ouvrir"
+                        : "OK     Modifier";
+        txt(note, 865, 574, 18, gold, 321);
+      }
+    }
+
+    // Stroke icons keep the collapsed menu readable even on TVs missing symbol fonts.
+    void icon(int i, int y) {
+      c.save();
+      c.translate(45, y + 21);
+      p.setColor(i == page ? gold : muted);
+      p.setStrokeWidth(2.2f);
+      p.setStyle(Paint.Style.STROKE);
+      switch (i) {
+        case 0:
+          c.drawLine(-12, 0, 0, -11, p);
+          c.drawLine(0, -11, 12, 0, p);
+          c.drawLine(-9, -3, -9, 10, p);
+          c.drawLine(9, -3, 9, 10, p);
+          c.drawLine(-10, 10, 10, 10, p);
+          c.drawLine(0, 10, 0, 2, p);
+          break;
+        case 1:
+          float lastX = 0, lastY = -12;
+          for (int k = 1; k <= 10; k++) {
+            double angle = Math.PI * k / 5;
+            int radius = k % 2 == 0 ? 12 : 6;
+            float x = (float) Math.sin(angle) * radius, v = -(float) Math.cos(angle) * radius;
+            c.drawLine(lastX, lastY, x, v, p);
+            lastX = x;
+            lastY = v;
+          }
+          break;
+        case 2:
+          c.drawCircle(0, 0, 11, p);
+          c.drawLine(-3, -5, 5, 0, p);
+          c.drawLine(5, 0, -3, 5, p);
+          c.drawLine(-3, 5, -3, -5, p);
+          break;
+        case 3:
+          c.drawRoundRect(-11, -9, 11, 6, 3, 3, p);
+          c.drawLine(-7, 10, 7, 10, p);
+          break;
+        case 4:
+          c.drawLine(-7, -10, 7, -10, p);
+          c.drawLine(-7, -10, -7, 11, p);
+          c.drawLine(7, -10, 7, 11, p);
+          c.drawLine(-7, 11, 0, 5, p);
+          c.drawLine(0, 5, 7, 11, p);
+          break;
+        case 5:
+          for (int k = 0; k < 4; k++) {
+            int x = k % 2 * 13 - 10, v = k / 2 * 13 - 10;
+            c.drawRoundRect(x, v, x + 7, v + 7, 2, 2, p);
+          }
+          break;
+        case 6:
+          c.drawLine(-11, 0, 5, 0, p);
+          c.drawLine(0, -5, 5, 0, p);
+          c.drawLine(0, 5, 5, 0, p);
+          c.drawLine(-5, -9, 10, -9, p);
+          c.drawLine(10, -10, 10, 10, p);
+          c.drawLine(-5, 9, 10, 9, p);
+          break;
+        case 7:
+          c.drawCircle(-2, -2, 8, p);
+          c.drawLine(4, 4, 11, 11, p);
+          break;
+        case 8:
+          c.drawCircle(0, 0, 8, p);
+          c.drawCircle(0, 0, 3, p);
+          for (int k = 0; k < 8; k++) {
+            float x = (float) Math.cos(Math.PI * k / 4), v = (float) Math.sin(Math.PI * k / 4);
+            c.drawLine(8 * x, 8 * v, 12 * x, 12 * v, p);
+          }
+          break;
+      }
+      p.setStyle(Paint.Style.FILL);
+      c.restore();
+    }
+
     Runnable tick = () -> invalidate();
 
     protected void onDraw(Canvas canvas) {
@@ -1499,20 +2024,8 @@ public class Home extends Activity {
       if (ms < 140 && zone == 0 && !detail && prefs.getBoolean("motion", true))
         postInvalidateOnAnimation();
       if (page == 7) search();
-      else if (page == 8) {
-        txt("Réglages", 219, 104, 39, white, 800);
-        String[] opts = {
-          "Texte agrandi     " + (prefs.getBoolean("large", true) ? "Oui" : "Non"),
-          "Animations     " + (prefs.getBoolean("motion", true) ? "Oui" : "Non"),
-          "Menu rétractable     " + (prefs.getBoolean("compact", true) ? "Oui" : "Non"),
-          "Affiches grand format     " + (prefs.getBoolean("roomy", false) ? "Oui" : "Non"),
-          "Toujours afficher KAME au réveil     "
-              + (prefs.getBoolean(HomeKeyService.WAKE, false) ? "Oui" : "Non"),
-          "Réglages de la TV"
-        };
-        for (int i = 0; i < opts.length; i++)
-          pill(opts[i], 220, 160 + 66 * i, 575, zone == 0 && action == i);
-      } else {
+      else if (page == 8) settingsPanel();
+      else {
         hero(item());
         if (!rows.isEmpty()) {
           rail(row, 309);
@@ -1525,14 +2038,7 @@ public class Home extends Activity {
         for (int i = 0; i < nav.length; i++) {
           int y = 125 + i * 52;
           if (i == page) box(17, y, 56, 43, 12, 0xff30384a);
-          if (i == 7) {
-            p.setColor(i == page ? gold : muted);
-            p.setStrokeWidth(2.7f);
-            p.setStyle(Paint.Style.STROKE);
-            c.drawCircle(43, y + 19, 8, p);
-            c.drawLine(49, y + 25, 56, y + 32, p);
-            p.setStyle(Paint.Style.FILL);
-          } else txt(symbols[i], 33, y + 30, 23, i == page ? gold : muted, 43);
+          icon(i, y);
         }
         txt(clock, 19, 665, 18, white, 70);
       } else {
@@ -1550,9 +2056,10 @@ public class Home extends Activity {
           }
           txt(nav[i], 28, y + 28, 19, focus ? ink : page == i ? gold : muted, 144);
         }
+        txt(profileName(profile), 26, 630, 16, gold, 140);
         txt(clock, 26, 665, 25, white, 150);
       }
-      if (!detail && access.active)
+      if (!detail && move == null && access.active)
         for (int i = 0; i < nav.length; i++) {
           int target = i;
           access.add(
@@ -1567,24 +2074,31 @@ public class Home extends Activity {
         }
       box(185 - left, 663, 1095 + left, 57, 0, bg);
       txt(
-          moving
-              ? "← →   Déplacer       OK   Terminer"
-              : page == 8
-                  ? "↑ ↓   Options       OK   Modifier       Retour   Menu"
-                  : zone == 3
-                      ? "← →   Actions       OK   Valider       ↓   Retour à la carte"
-                      : page == 7
-                          ? "↑ ↓   Clavier / résultats      OK   Sélectionner      Retour   Menu"
-                          : zone == 1
-                              ? "↑ ↓   Rubriques       OK   Ouvrir       Retour   "
-                                  + (page == 0 ? "Quitter" : "Accueil")
-                              : "Retour   Menu       ↑ ↓   Rangées       ← →   Parcourir       OK  "
-                                  + " Ouvrir"
-                                  + (page < 5 && item() != null && !item().app
-                                      ? "       Menu   Ma liste"
-                                      : item() != null && item().app
-                                          ? "       OK long   Favoris"
-                                          : ""),
+          move != null
+              ? "← →   Déplacer       OK   Enregistrer       Retour   Annuler"
+              : zone == 1
+                  ? "↑ ↓   Rubriques       OK   Ouvrir       Retour   "
+                      + (page == 0 ? "Quitter" : "Accueil")
+                  : page == 8
+                      ? settings == ROWS
+                          ? "↑ ↓   Choisir       ← →   Déplacer       OK   Afficher / masquer      "
+                              + " Retour   Réglages"
+                          : "↑ ↓   Options       OK   Valider       Retour   "
+                              + (settings == GENERAL ? "Menu" : "Réglages")
+                      : zone == 3
+                          ? "← →   Actions       OK   Valider       ↓   Retour à la carte"
+                          : page == 7
+                              ? "↑ ↓   Clavier / résultats      OK   Sélectionner      Retour  "
+                                  + " Menu"
+                              : page == 0 && item() == null && !loading
+                                  ? "Retour   Menu       OK   Personnaliser l’accueil"
+                                  : "Retour   Menu       ↑ ↓   Rangées       ← →   Parcourir      "
+                                      + " OK   Ouvrir"
+                                      + (item() == null
+                                          ? ""
+                                          : item().app || item().input
+                                              ? "       OK long   Actions"
+                                              : "       Menu   Ma liste"),
           211 - left,
           696,
           16,

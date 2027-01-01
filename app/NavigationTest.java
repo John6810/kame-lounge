@@ -14,13 +14,21 @@ public final class NavigationTest {
     Navigation.Position p = nav.page(5).cards.get("Toutes");
     check(p.resolve(3, i -> i == 1 ? "app" : "other") == 1);
     check(p.resolve(2, i -> "other") == 1);
-    check(p.resolve(0, i -> { throw new AssertionError(); }) == 0);
+    check(
+        p.resolve(
+                0,
+                i -> {
+                  throw new AssertionError();
+                })
+            == 0);
     check(nav.page(0).cards.get("Toutes").index == 0);
     check(Navigation.stride(0) == 1 && Navigation.stride(6) == 2 && Navigation.stride(16) == 4);
     check(Navigation.movable("Favoris") && Navigation.movable("Applications favorites"));
     check(!Navigation.movable("Toutes les applications"));
-    check(Navigation.actions(true, false) == 1 && Navigation.actions(false, false) == 2
-        && Navigation.actions(false, true) == 3);
+    check(
+        Navigation.actions(false, false) == 2
+            && Navigation.actions(true, true) == 4
+            && Navigation.actions(true, false) == 3);
     Navigation.Hold h = new Navigation.Hold();
     h.start(23, "A");
     check(h.release(23, "A") && !h.release(23, "A"));

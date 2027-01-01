@@ -25,6 +25,8 @@ final class TvAccess extends AccessibilityNodeProvider {
   final Map<Integer, Target> targets = new LinkedHashMap<>();
   int focused = -1, cursor = -1, last = -1;
   String lastLabel = "";
+  final SourceLabel sourceChanges = new SourceLabel();
+  String currentSource;
   boolean active;
 
   AccessibilityManager.AccessibilityStateChangeListener listener;
@@ -43,6 +45,7 @@ final class TvAccess extends AccessibilityNodeProvider {
 
   void begin() {
     active = manager.isEnabled();
+    currentSource = null;
     targets.clear();
     cursor = -1;
   }
@@ -57,13 +60,24 @@ final class TvAccess extends AccessibilityNodeProvider {
     if (selected) cursor = id;
   }
 
+  void addSource(int id, String label, int x, int y, int w, int h, boolean selected, Runnable run) {
+    add(id, "Source suivante. " + label, x, y, w, h, selected, run);
+    if (targets.containsKey(id)) currentSource = label;
+  }
+
   void end() {
+    boolean changedSource = sourceChanges.changed(currentSource);
     if (!active) return;
     if (!targets.containsKey(focused)) focused = -1;
     Target t = targets.get(cursor);
-    if (t != null && (cursor != last || !lastLabel.equals(t.label))) {
+    boolean changedCursor = t != null && (cursor != last || !lastLabel.equals(t.label));
+    if (changedCursor) {
       last = cursor;
       lastLabel = t.label;
+    }
+    if (changedSource) {
+      announceSource();
+    } else if (changedCursor) {
       int id = cursor;
       host.post(
           () -> {
@@ -73,6 +87,17 @@ final class TvAccess extends AccessibilityNodeProvider {
             }
           });
     }
+  }
+
+  private void announceSource() {
+    String label = currentSource;
+    host.post(
+        () -> {
+          if (label.equals(currentSource) && host.isShown() && host.hasWindowFocus()) {
+            host.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            host.announceForAccessibility(label);
+          }
+        });
   }
 
   void emit(int id, int type) {
