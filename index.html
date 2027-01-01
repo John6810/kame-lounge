@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080e1a">
+  <meta name="description" content="Découvrez Kame Lounge, un écran d’accueil pour Android TV qui réunit séries, applications et entrées HDMI. Visite en cinq écrans.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta property="og:title" content="Kame Lounge — Un accueil pour Android TV">
+  <meta property="og:description" content="Une visite en cinq écrans, du mode cinéma aux raccourcis HDMI.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://john6810.github.io/kame-lounge/images/accueil.png">
+  <meta property="og:image:alt" content="L’accueil de Kame Lounge en mode cinéma, avec un catalogue fictif">
+  <link rel="icon" type="image/svg+xml" href="images/signe.svg">
+  <link rel="stylesheet" href="style.css">
+  <link rel="preload" as="image" href="images/horizon.svg">
+  <script src="visite.js" defer></script>
+  <title>Kame Lounge — Un accueil pour Android TV</title>
+</head>
+<body id="haut">
+  <a class="skip" href="#interface">Aller à la visite</a>
+  <header class="wrap">
+    <a class="brand" href="#haut" aria-label="Kame Lounge, haut de page"><img src="images/signe.svg" width="38" height="38" alt="">Kame Lounge</a>
+    <nav aria-label="Sommaire">
+      <a href="#interface">Interface</a><a href="#telecommande">Télécommande</a><a href="#projet">Le projet</a>
+    </nav>
+    <span class="version">v2.5.1</span>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="titre">
+      <div class="wrap">
+        <p class="eyebrow">Lanceur pour Android TV</p>
+        <h1 id="titre">Kame <em>Lounge</em></h1>
+        <p class="lead">Retrouvez vos séries, vos applications et votre console sur un même écran d’accueil.</p>
+        <a class="cta" href="#interface">Explorer l’interface <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></a>
+      </div>
+    </section>
+    <section class="wrap tour" id="interface" aria-label="Visite de l’interface">
+      <div class="tools">
+        <div class="choices" aria-label="Écrans de démonstration" role="group">
+          <a class="choice" href="#accueil" aria-current="true"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2Z"/></svg>Accueil</a>
+          <a class="choice" href="#sources"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7 12 2l10 5-10 5zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg>Sources</a>
+          <a class="choice" href="#profils"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 6 0 0 1 6-5h2a6 6 0 0 1 6 5v1m0-15a3.5 3.5 0 0 1 0 6.5m2 3a5 5 0 0 1 4 5"/></svg>Profils</a>
+          <a class="choice" href="#soiree"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21S2 15 2 8a5 5 0 0 1 10-1A5 5 0 0 1 22 8c0 7-10 13-10 13Z"/></svg>Soirée à deux</a>
+          <a class="choice" href="#entrees"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>Entrées HDMI</a>
+        </div>
+        <button class="round expand" type="button" aria-label="Agrandir l’écran" title="Agrandir l’écran" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+      </div>
+      <div class="stage">
+        <figure id="accueil">
+          <a href="images/accueil.png" aria-label="Agrandir la vue Accueil"><img width="1280" height="720" src="images/accueil.png" alt="Le ciel de minuit en mode cinéma, avec quatre titres à reprendre" fetchpriority="high"></a>
+          <figcaption>
+            <div class="heading"><span class="num">01 / 05</span><h2>Le mode cinéma</h2></div>
+            <p>Le titre sélectionné occupe le haut de l’écran. Juste en dessous, la rangée « Reprendre » retrouve l’épisode et le moment où vous l’avez laissé.</p>
+          </figcaption>
+        </figure>
+        <figure id="sources">
+          <a href="images/sources.png" aria-label="Agrandir la vue Sources"><img width="1280" height="720" src="images/sources.png" alt="Trois destinations pour Le ciel de minuit, dont deux reprises et une fiche de série" loading="lazy"></a>
+          <figcaption>
+            <div class="heading"><span class="num">02 / 05</span><h2>Une série, plusieurs sources</h2></div>
+            <p>Pour un même titre, choisissez entre reprendre un épisode et ouvrir la fiche de la série. Kame Lounge mémorise votre plateforme préférée quand la même destination est disponible.</p>
+          </figcaption>
+        </figure>
+        <figure id="profils">
+          <a href="images/profils.png" aria-label="Agrandir la vue Profils"><img width="1280" height="720" src="images/profils.png" alt="Sélection du profil commun ou de l’un des trois profils personnels" loading="lazy"></a>
+          <figcaption>
+            <div class="heading"><span class="num">03 / 05</span><h2>Un accueil par profil</h2></div>
+            <p>Un profil commun et trois profils personnels. Chacun choisit sa couleur, ses favoris, ses épingles et l’ordre de ses rangées. Les comptes des applications restent partagés.</p>
+          </figcaption>
+        </figure>
+        <figure id="soiree">
+          <a href="images/soiree.png" aria-label="Agrandir la vue Soirée à deux"><img width="1280" height="720" src="images/soiree.png" alt="Le ciel de minuit figure dans la sélection partagée Soirée à deux" loading="lazy"></a>
+          <figcaption>
+            <div class="heading"><span class="num">04 / 05</span><h2>À regarder ensemble</h2></div>
+            <p>Un film pour ce soir ? Ajoutez-le à « Soirée à deux » depuis sa fiche. Il apparaît dans la sélection commune aux quatre profils, et chaque liste personnelle reste indépendante.</p>
+          </figcaption>
+        </figure>
+        <figure id="entrees">
+          <a href="images/entrees.png" aria-label="Agrandir la vue Entrées HDMI"><img width="1280" height="720" src="images/entrees.png" alt="Une console de démonstration épinglée à l’accueil, au-dessus de la rangée Reprendre" loading="lazy"></a>
+          <figcaption>
+            <div class="heading"><span class="num">05 / 05</span><h2>La console à portée de main</h2></div>
+            <p>Épinglez une entrée HDMI au-dessus de vos séries. Si elle disparaît, une option permet de garder son raccourci grisé et de relancer la détection.</p>
+          </figcaption>
+        </figure>
+        <div class="arrows" hidden><button type="button" class="round" data-step="-1" aria-label="Écran précédent"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+<button type="button" class="round" data-step="1" aria-label="Écran suivant"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button></div>
+      </div>
+      <p class="note">Aperçus générés sur PC avec un catalogue fictif.</p>
+      <span class="reader" aria-live="polite"></span>
+    </section>
+    <section class="wrap controls" id="telecommande" aria-labelledby="remote">
+      <p class="eyebrow">Télécommande</p>
+      <h2 id="remote">Trois gestes à connaître</h2>
+      <dl>
+        <div><dt><kbd>OK</kbd>Appui long</dt><dd>Sur une carte, maintenez OK pour afficher les actions. Sur une application ou une entrée HDMI, vous pouvez alors l’épingler.</dd></div>
+        <div><dt><kbd><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" d="M7 4v16l13-8Z"/></svg></kbd>Lecture</dt><dd>Ouvrez directement le lien proposé par l’application. Selon la plateforme, vous arrivez dans le lecteur ou sur la fiche du titre.</dd></div>
+        <div><dt><kbd><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10 5-7 7 7 7M3 12h18"/></svg></kbd>Retour puis Haut</dt><dd>Depuis une carte de l’accueil, appuyez sur Retour puis sur la flèche du haut. Choisissez un profil et validez avec OK.</dd></div>
+      </dl>
+    </section>
+    <section class="wrap project" id="projet" aria-labelledby="story">
+      <div><p class="eyebrow">Le projet</p><h2 id="story">Pourquoi j’ai créé <br>Kame Lounge</h2></div>
+      <div class="copy">
+        <p>Je voulais retrouver une série ou passer à la console sans devoir parcourir plusieurs menus. J’ai donc construit un accueil qui rassemble les reprises et les entrées HDMI au même endroit.</p>
+        <p>J’ai dessiné l’interface en Java avec Android Canvas. Les rangées utilisent les titres que les applications publient sur Android TV. Le contenu disponible varie donc selon les plateformes.</p>
+        <details><summary>Comment fonctionne le bouton Home ?</summary><p>Sur les appareils compatibles, un service d’accessibilité facultatif ouvre Kame Lounge quand l’accueil Google TV apparaît. Il peut aussi ramener l’accueil au réveil si cette option est activée.</p></details>
+        <details><summary>Comment l’interface est-elle testée ?</summary><p>Un simulateur sur PC reproduit la navigation à la télécommande. Les 18 suites de tests de la version 2.5.1 vérifient notamment les profils, les favoris, les sauvegardes et les textes affichés.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><a class="brand" href="#haut"><img src="images/signe.svg" width="38" height="38" alt="">Kame Lounge</a><a class="top" href="#haut">Haut de page <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a></footer>
+  <dialog aria-label="Vue agrandie">
+    <div class="dialogbar"><span aria-live="polite"></span><button type="button" class="round close" aria-label="Fermer la vue agrandie" autofocus><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+    <img alt="" width="1280" height="720">
+    <div class="dialogtools"><button type="button" class="round" data-step="-1" aria-label="Écran précédent"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+<button type="button" class="round" data-step="1" aria-label="Écran suivant"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button></div>
+  </dialog>
+</body>
+</html>
