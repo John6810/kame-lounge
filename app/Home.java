@@ -222,8 +222,47 @@ public class Home extends Activity {
     prefs.edit().putStringSet("list22", selection.stored).apply();
   }
 
+  HdmiWatcher hdmi;
+  boolean inputsPending;
+  final Map<String, Item> detecting = new HashMap<>();
+
+  private boolean sameInputs(List<Item> current) {
+    if (inputs.size() != current.size()) return false;
+    for (int i = 0; i < inputs.size(); i++) {
+      Item a = inputs.get(i), b = current.get(i);
+      if (!a.id.equals(b.id) || !a.title.equals(b.title) || a.state != b.state) return false;
+    }
+    return true;
+  }
+
+  void publishInputs(List<Item> current, boolean settling) {
+    if (sameInputs(current) && (settling || detecting.isEmpty())) return;
+    if (settling) {
+      // Keep the last known name during HDMI discovery, but never activate a stale source.
+      for (Item previous : inputs) {
+        String key = identity(previous);
+        if (!layout.pins.contains(key)) continue;
+        Item pending = new Item();
+        pending.input = true;
+        pending.id = previous.id;
+        pending.title = previous.title;
+        pending.extra = "Détection…";
+        detecting.put(key, pending);
+      }
+      for (Item item : current) detecting.remove(identity(item));
+    } else detecting.clear();
+    inputs = current;
+    if (loading
+        || (page != 6
+            && (page != 0
+                || layout.hidden.contains(HomeLayout.Shelf.PINS)
+                || layout.pins.stream().noneMatch(id -> id.startsWith("input:"))))) return;
+    if (move != null) inputsPending = true;
+    else restoreRows();
+  }
+
   List<Item> pinned() {
-    Map<String, Item> available = new HashMap<>();
+    Map<String, Item> available = new HashMap<>(detecting);
     for (Item a : apps) available.put(identity(a), a);
     for (Item a : inputs) available.put(identity(a), a);
     List<Item> result = new ArrayList<>();
@@ -295,7 +334,7 @@ public class Home extends Activity {
     }
     catalog.sort((a, b) -> Long.compare(b.date, a.date));
     PackageManager pm = getPackageManager();
-    List<Item> ap = new ArrayList<>(), in = new ArrayList<>();
+    List<Item> ap = new ArrayList<>();
     for (ResolveInfo r :
         pm.queryIntentActivities(
             new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
@@ -309,30 +348,12 @@ public class Home extends Activity {
       ap.add(a);
     }
     ap.sort(Comparator.comparing(a -> a.title));
-    try {
-      TvInputManager tm = getSystemService(TvInputManager.class);
-      List<TvInputInfo> all = new ArrayList<>(tm.getTvInputList());
-      all.removeIf(t -> !t.isPassthroughInput() || t.isHidden(this));
-      for (TvInputInfo t : all) {
-        if (all.stream().anyMatch(q -> t.getId().equals(q.getParentId()))) continue;
-        Item a = new Item();
-        a.input = true;
-        a.id = t.getId();
-        CharSequence name = t.loadCustomLabel(this);
-        a.title = String.valueOf(name == null ? t.loadLabel(this) : name);
-        a.state = tm.getInputState(a.id);
-        a.extra = a.state == 0 ? "Connectée" : a.state == 1 ? "En veille" : "Déconnectée";
-        in.add(a);
-      }
-    } catch (Exception ignored) {
-    }
     boolean failed = readFailed;
     runOnUiThread(
         () -> {
           if (isDestroyed()) return;
           library = catalog;
           apps = ap;
-          inputs = in;
           loading = false;
           blocked = failed;
           catalogIndex = index;
@@ -455,6 +476,7 @@ public class Home extends Activity {
   }
 
   void rebuild() {
+    inputsPending = false;
     rows.clear();
     row = 0;
     Set<String> keys = saved();
@@ -582,6 +604,10 @@ public class Home extends Activity {
   }
 
   void refresh() {
+    if (inputsPending && move == null) {
+      restoreRows();
+      return;
+    }
     changed = SystemClock.uptimeMillis();
     Item selected = item();
     Item active = preferred(selected);
@@ -715,6 +741,10 @@ public class Home extends Activity {
   void launch(Item m) {
     try {
       if (m.input) {
+        if (m.state < 0) {
+          toast("Détection HDMI en cours");
+          return;
+        }
         startActivity(
             new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(m.id)));
         return;
@@ -1110,6 +1140,7 @@ public class Home extends Activity {
     super.onCreate(b);
     global = getSharedPreferences(HomeLayout.file(0), MODE_PRIVATE);
     selectProfile(global.getInt("profile22", 0));
+    hdmi = new HdmiWatcher(this);
     screen = new Screen();
     setContentView(screen);
     data.execute(this::loadLogos);
@@ -1118,6 +1149,7 @@ public class Home extends Activity {
 
   protected void onResume() {
     super.onResume();
+    hdmi.start();
     refresh();
     preload();
     pool.resume();
@@ -1135,6 +1167,7 @@ public class Home extends Activity {
 
   @Override
   protected void onStop() {
+    if (hdmi != null) hdmi.stop();
     pool.pause();
     cancelHold();
     cancelMove();
@@ -1142,6 +1175,7 @@ public class Home extends Activity {
   }
 
   protected void onDestroy() {
+    if (hdmi != null) hdmi.stop();
     screen.access.release();
     screen.removeCallbacks(screen.tick);
     cancelHold();
@@ -1618,7 +1652,9 @@ public class Home extends Activity {
       if (page == 4) desc = first(listNotice(), desc);
       lines(desc, 212, 177, 550, 17, 2);
       pill(
-          m.input ? "Afficher l’entrée" : m.app ? "Ouvrir" : "Voir la fiche",
+          m.input
+              ? (m.state < 0 ? "Détection…" : "Afficher l’entrée")
+              : m.app ? "Ouvrir" : "Voir la fiche",
           212,
           222,
           174,
@@ -1827,7 +1863,7 @@ public class Home extends Activity {
       String heading =
           settings == GENERAL ? "Réglages" : settings == ROWS ? SETTINGS[1] : SETTINGS[0];
       txt(
-          settings == GENERAL ? "KAME    /    2.2" : "RÉGLAGES    /    KAME",
+          settings == GENERAL ? "KAME    /    2.2.1" : "RÉGLAGES    /    KAME",
           224,
           52,
           16,

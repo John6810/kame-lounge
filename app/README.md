@@ -1,6 +1,12 @@
-# KAME Cinémathèque 2.2
+# KAME Cinémathèque 2.2.1
 
-Android TV 8 et versions suivantes · `local.kame.cinema` · Version 2.2
+Android TV 8 et versions suivantes · `local.kame.cinema` · Version 2.2.1
+
+## Retour des entrées HDMI au réveil
+
+KAME écoute les ajouts, retraits, mises à jour et changements d’état des entrées Android TV. En cas d’événements rapprochés, une seule lecture est demandée après 220 ms de calme. À la reprise, une lecture immédiate et des vérifications à 1,5, 4,5, 10, 20 et 35 secondes couvrent aussi les périphériques qui reviennent sans événement. L’écoute est suspendue lorsque l’activité est arrêtée. Un résultat tardif de l’ancienne session est ignoré.
+
+Pendant cette période, une entrée épinglée précédemment visible peut rester affichée avec la mention « Détection… ». Le nom vient de la mémoire de l’activité. On ne peut pas activer ce raccourci tant qu’Android ne reconnaît pas le même identifiant. Si l’appareil reste absent, la carte se masque après la dernière vérification valide et son épingle reste enregistrée pour une prochaine détection. KAME n’envoie aucune commande d’allumage HDMI. Un périphérique dont l’identifiant change peut nécessiter un nouvel épinglage.
 
 ## Prise en main
 
