@@ -132,17 +132,9 @@ final class Artwork {
       return b;
     }
     Uri u = Uri.parse(m.art);
-    String host = u.getHost();
-    if (host == null || u.getUserInfo() != null) return null;
-    boolean jf =
-        m.pkg.equals(J)
-            && "content".equals(u.getScheme())
-            && "org.jellyfin.androidtv.integration.provider.ImageProvider".equals(u.getAuthority());
-    if (!jf
-        && !("https".equals(u.getScheme())
-            && (m.pkg.equals(C) && host.matches("(.+\\.)?crunchyroll(cdn)?\\.com")
-                || m.pkg.equals(A) && host.matches("(.+\\.)?animationdigitalnetwork\\.com"))))
-      return null;
+    String owner = m.imageProvider();
+    if (!Item.acceptsImage(owner, u)) return null;
+    boolean jf = J.equals(owner);
     File f =
         new File(
             home.getCacheDir(),

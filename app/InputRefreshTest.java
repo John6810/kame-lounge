@@ -74,8 +74,57 @@ public final class InputRefreshTest {
     refresh.stop();
   }
 
+  void exhausted() {
+    refresh.start();
+    read();
+    for (long time : new long[] {1500, 4500, 10000}) {
+      fire(time);
+      read();
+    }
+    // The 20 s read completes after the final check has already been requested.
+    fire(20000);
+    fire(35000);
+    read();
+    assert accepted.get(4).equals("HDMI 3/true");
+    state = null;
+    read();
+    assert accepted.size() == 5 && tasks.size() == 2;
+    fire(2000);
+    read();
+    assert accepted.get(5).equals("null/false") && tasks.isEmpty() && worker.isEmpty();
+    refresh.changed();
+    fire(220);
+    state = "PS5";
+    read();
+    assert accepted.get(6).equals("PS5/false");
+    refresh.changed();
+    fire(220);
+    state = null;
+    read();
+    assert tasks.size() == 1;
+    refresh.stop();
+    assert tasks.isEmpty();
+  }
+
+  void stalledService() {
+    refresh.start();
+    worker.remove().run(); // Hold back delivery of the response.
+    for (long time : new long[] {1500, 4500, 10000, 20000, 35000, 8000}) fire(time);
+    assert accepted.equals(Collections.singletonList("null/false")) && tasks.isEmpty();
+    ui.remove().run();
+    assert accepted.size() == 1; // No stale result can re-enable a shortcut.
+    state = "Console";
+    refresh.changed();
+    fire(220);
+    read();
+    assert accepted.get(1).equals("Console/false");
+    refresh.stop();
+  }
+
   public static void main(String[] args) {
     new InputRefreshTest().run();
-    System.out.println("InputRefreshTest OK (late CEC, bursts, fallback, stop and stale results)");
+    new InputRefreshTest().exhausted();
+    new InputRefreshTest().stalledService();
+    System.out.println("InputRefreshTest OK (late CEC, bounded retry, stop and stale results)");
   }
 }

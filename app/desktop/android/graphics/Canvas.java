@@ -50,9 +50,34 @@ public class Canvas {
     return true;
   }
 
+  public boolean clipRect(float x, float y, float right, float bottom) {
+    g.clip(new Rectangle2D.Float(x, y, right - x, bottom - y));
+    return !g.getClipBounds().isEmpty();
+  }
+
   public void drawColor(int c) {
     g.setColor(new Color(c, true));
     g.fillRect(0, 0, 1280, 720);
+  }
+
+  public void drawBitmap(Bitmap b, Rect source, RectF target, Paint paint) {
+    assert source == null;
+    Composite old = g.getComposite();
+    g.setComposite(AlphaComposite.SrcOver.derive(((paint.color >>> 24) & 255) / 255f));
+    g.setRenderingHint(
+        RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+    g.drawImage(
+        b.picture,
+        Math.round(target.l),
+        Math.round(target.t),
+        Math.round(target.r),
+        Math.round(target.b),
+        0,
+        0,
+        b.getWidth(),
+        b.getHeight(),
+        null);
+    g.setComposite(old);
   }
 
   void shape(Shape s, Paint p) {

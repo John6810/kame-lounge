@@ -48,6 +48,7 @@ public class Home extends Activity {
         synopsis = "",
         title = "",
         art = "",
+        artworkOwner = "",
         desc = "",
         genre = "",
         rate = "",
@@ -56,6 +57,50 @@ public class Home extends Activity {
     int state = -1;
     boolean app, input;
     List<Item> sources = new ArrayList<>();
+
+    String imageProvider() {
+      return artworkOwner.isEmpty() ? pkg : artworkOwner;
+    }
+
+    static boolean acceptsImage(String owner, Uri uri) {
+      try {
+        return acceptsImage(
+            owner, uri.getScheme(), uri.getHost(), uri.getAuthority(), uri.getUserInfo());
+      } catch (IllegalArgumentException | UnsupportedOperationException badUri) {
+        return false;
+      }
+    }
+
+    static boolean acceptsImage(
+        String owner, String scheme, String host, String authority, String userInfo) {
+      if (host == null || userInfo != null) return false;
+      if (J.equals(owner))
+        return "content".equals(scheme)
+            && "org.jellyfin.androidtv.integration.provider.ImageProvider".equals(authority);
+      return "https".equals(scheme)
+          && (C.equals(owner) && host.matches("(.+\\.)?crunchyroll(cdn)?\\.com")
+              || A.equals(owner) && host.matches("(.+\\.)?animationdigitalnetwork\\.com"));
+    }
+
+    // The title may use a different app for playback. Never check a borrowed
+    // thumbnail against that app's permissions or allowed network origins.
+    void borrowArtwork(Item other) {
+      if (art.isEmpty() && !other.art.isEmpty()) {
+        art = other.art;
+        artworkOwner = other.imageProvider();
+      }
+    }
+
+    private String searchText;
+
+    static String searchable(String value) {
+      return norm(value).replaceAll("[^\\p{L}\\p{N}]+", "");
+    }
+
+    boolean matchesTitle(String needle) {
+      if (searchText == null) searchText = searchable(title);
+      return searchText.contains(needle);
+    }
 
     String provider() {
       return pkg.equals(J) ? "Jellyfin" : pkg.equals(C) ? "Crunchyroll" : "ADN";
@@ -169,7 +214,13 @@ public class Home extends Activity {
               || m.date < System.currentTimeMillis() - 5184000000L
               || m.kind == 0 && (m.pos <= 0 || m.len > 0 && m.pos >= m.len * .95)) continue;
         }
-        m.art = first(col(c, "poster_art_uri"), col(c, "thumbnail_uri"));
+        for (String column : new String[] {"poster_art_uri", "thumbnail_uri"}) {
+          String image = col(c, column);
+          if (!image.isEmpty() && Item.acceptsImage(m.pkg, Uri.parse(image))) {
+            m.art = image;
+            break;
+          }
+        }
         m.desc = first(col(c, "long_description"), col(c, "short_description"));
         m.synopsis = m.desc;
         m.genre = first(col(c, "genre"), col(c, "canonical_genre")).replace(",", ", ");
@@ -193,17 +244,48 @@ public class Home extends Activity {
   SharedPreferences prefs, global;
   HomeLayout layout;
   int profile;
+  final Backup backup = new Backup(this);
+  final ListReview review = new ListReview(this);
+  ResumeMasks masks;
+  int quickProfile = -1;
+  String status = "";
+  boolean cinema, listOnly;
+  String theme;
   Catalog.Index catalogIndex = new Catalog.Index(Collections.emptyList());
   Catalog.Selection selection = catalogIndex.resolve(Collections.emptySet());
 
   void selectProfile(int slot) {
+    quickProfile = -1;
+    review.close();
+    pinPanel = null;
     profile = HomeLayout.profile(slot);
     prefs = getSharedPreferences(HomeLayout.file(profile), MODE_PRIVATE);
     layout = new HomeLayout(prefs.getString("rows22", ""), prefs.getString("pins22", ""));
+    loadPinNames();
+    masks = new ResumeMasks(prefs.getStringSet("hiddenResume23", Collections.emptySet()));
+    cinema = prefs.getBoolean("cinema", false);
+    listOnly = prefs.getBoolean("listOnly", profile != 0);
+    theme = prefs.getString("theme", "gold");
     navigation = new Navigation();
     query = "";
     filter = 0;
     resolveList();
+  }
+
+  void changeProfile(int slot) {
+    cancelMove();
+    cancelHold();
+    rows.clear();
+    row = 0;
+    selectProfile(slot);
+    global.edit().putInt("profile22", profile).apply();
+    go(0);
+    toast("Profil • " + profileName(profile));
+  }
+
+  void afterRestore() {
+    changeProfile(global.getInt("profile22", 0));
+    refresh();
   }
 
   String profileName(int slot) {
@@ -219,12 +301,67 @@ public class Home extends Activity {
   }
 
   void saveList() {
+    if (backup.restoring()) return;
     prefs.edit().putStringSet("list22", selection.stored).apply();
   }
 
   HdmiWatcher hdmi;
-  boolean inputsPending;
-  final Map<String, Item> detecting = new HashMap<>();
+  PinPanel pinPanel;
+  boolean inputsPending, inputsSettling, inputsFailed;
+
+  void loadPinNames() {
+    layout.loadPinNames(prefs.getString("pinNames23", ""));
+    rememberPinNames();
+  }
+
+  void savePins() {
+    if (backup.restoring()) return;
+    prefs
+        .edit()
+        .putString("pins22", layout.encodePins())
+        .putString("pinNames23", layout.encodePinNames())
+        .apply();
+  }
+
+  void rememberPinNames() {
+    boolean changed = false;
+    for (Item a : inputs) if (a.state >= 0) changed |= layout.rememberPin(identity(a), a.title);
+    for (Item a : apps) changed |= layout.rememberPin(identity(a), a.title);
+    if (changed) savePins();
+  }
+
+  private Item pendingInput(String id, String label, boolean failed) {
+    Item item = new Item();
+    item.input = true;
+    item.id = id;
+    item.title = label;
+    item.state = failed ? -2 : -1;
+    item.extra = failed ? "Indisponible · Réessayer" : "Détection…";
+    return item;
+  }
+
+  private List<Item> staleInputs(boolean failed) {
+    List<Item> stale = new ArrayList<>();
+    for (Item m : inputs) stale.add(pendingInput(m.id, m.title, failed));
+    return stale;
+  }
+
+  void beginInputs() {
+    // Do this synchronously before dispatching any work or accepting remote input.
+    rememberPinNames();
+    publishInputs(staleInputs(false), true);
+  }
+
+  boolean confirmedInput(Item item) {
+    if (!item.input || item.state < 0) return false;
+    for (Item current : inputs) if (current.state >= 0 && current.id.equals(item.id)) return true;
+    return false;
+  }
+
+  void retryInputs() {
+    if (hdmi != null) hdmi.start();
+    else toast("Service HDMI indisponible");
+  }
 
   private boolean sameInputs(List<Item> current) {
     if (inputs.size() != current.size()) return false;
@@ -236,22 +373,14 @@ public class Home extends Activity {
   }
 
   void publishInputs(List<Item> current, boolean settling) {
-    if (sameInputs(current) && (settling || detecting.isEmpty())) return;
-    if (settling) {
-      // Keep the last known name during HDMI discovery, but never activate a stale source.
-      for (Item previous : inputs) {
-        String key = identity(previous);
-        if (!layout.pins.contains(key)) continue;
-        Item pending = new Item();
-        pending.input = true;
-        pending.id = previous.id;
-        pending.title = previous.title;
-        pending.extra = "Détection…";
-        detecting.put(key, pending);
-      }
-      for (Item item : current) detecting.remove(identity(item));
-    } else detecting.clear();
+    boolean failed = current == null;
+    if (failed) current = staleInputs(true);
+    if (sameInputs(current) && inputsSettling == settling && inputsFailed == failed) return;
+    inputsSettling = settling;
+    inputsFailed = failed;
     inputs = current;
+    rememberPinNames();
+    if (pinPanel != null) screen.invalidate();
     if (loading
         || (page != 6
             && (page != 0
@@ -262,17 +391,24 @@ public class Home extends Activity {
   }
 
   List<Item> pinned() {
-    Map<String, Item> available = new HashMap<>(detecting);
+    Map<String, Item> available = new HashMap<>();
     for (Item a : apps) available.put(identity(a), a);
     for (Item a : inputs) available.put(identity(a), a);
     List<Item> result = new ArrayList<>();
-    for (String id : layout.pins) if (available.containsKey(id)) result.add(available.get(id));
+    for (String id : layout.pins) {
+      if (available.containsKey(id)) result.add(available.get(id));
+      else if ((inputsSettling || inputsFailed) && id.startsWith("input:"))
+        result.add(
+            pendingInput(
+                id.substring(6), layout.pinNames.getOrDefault(id, "Entrée TV"), inputsFailed));
+    }
     return result;
   }
 
   void pin(Item m) {
     boolean added = layout.togglePin(identity(m));
-    prefs.edit().putString("pins22", layout.encodePins()).apply();
+    if (added) layout.rememberPin(identity(m), m.title);
+    savePins();
     if (added && page != 0 && !layout.hidden.contains(HomeLayout.Shelf.PINS))
       navigation.page(0).row = new Navigation.Position(0, HomeLayout.Shelf.PINS.label);
     toast(
@@ -326,10 +462,11 @@ public class Home extends Activity {
         p.desc = m.pkg.equals(J) ? first(m.desc, p.desc) : first(p.desc, m.desc);
         if (m.type == 1 || m.type == 0) p.year = first(p.year, m.year);
         p.genre = first(p.genre, m.genre);
-        p.art = first(p.art, m.art);
+        p.borrowArtwork(m);
         p.extra = first(p.extra, m.extra);
         p.rate = first(p.rate, m.rate);
       }
+      for (Item m : sources) m.borrowArtwork(p);
       catalog.add(p);
     }
     catalog.sort((a, b) -> Long.compare(b.date, a.date));
@@ -354,6 +491,7 @@ public class Home extends Activity {
           if (isDestroyed()) return;
           library = catalog;
           apps = ap;
+          rememberPinNames();
           loading = false;
           blocked = failed;
           catalogIndex = index;
@@ -459,19 +597,20 @@ public class Home extends Activity {
     Set<String> keys = saved();
     Map<String, Integer> scores = new HashMap<>();
     for (Item i : library)
-      if (keys.contains(i.key) || i.kind >= 0)
+      if (keys.contains(i.key) || (!listOnly && i.kind >= 0))
         for (String g : (i.genre + "," + i.label() + "," + (i.anime() ? "anime" : "")).split(","))
           if (!g.trim().isEmpty()) scores.merge(g.trim(), 1, Integer::sum);
     List<Item> r = subset(i -> !keys.contains(i.key) && i.kind < 0 && i.type != 3);
-    r.sort(
-        Comparator.comparingInt(
-            (Item i) -> {
-              int n = 0;
-              for (String g :
-                  (i.genre + "," + i.label() + "," + (i.anime() ? "anime" : "")).split(","))
-                n += scores.getOrDefault(g.trim(), 0);
-              return -n;
-            }));
+    if (scores.isEmpty()) return r;
+    // Score each card only once, including when input discovery rebuilds the home shelves.
+    Map<Item, Integer> weights = new IdentityHashMap<>();
+    for (Item i : r) {
+      int rank = 0;
+      for (String g : (i.genre + "," + i.label() + "," + (i.anime() ? "anime" : "")).split(","))
+        rank += scores.getOrDefault(g.trim(), 0);
+      weights.put(i, rank);
+    }
+    r.sort((a, b) -> Integer.compare(weights.get(b), weights.get(a)));
     return r;
   }
 
@@ -489,7 +628,7 @@ public class Home extends Activity {
               add(shelf.label, pinned(), false);
               break;
             case RESUME:
-              shelf(shelf.label, i -> i.kind == 0, false);
+              shelf(shelf.label, i -> i.kind == 0 && !masks.contains(i), false);
               break;
             case NEXT:
               List<Item> upcoming = new ArrayList<>();
@@ -519,11 +658,25 @@ public class Home extends Activity {
         }
         break;
       case 1:
-        shelf("Animes en cours", i -> i.anime() && i.kind == 0, false);
-        shelf(
-            "Derniers épisodes",
-            i -> i.anime() && (i.kind > 0 || i.kind < 0 && i.type == 3),
-            false);
+        shelf("Animes en cours", i -> i.anime() && i.kind == 0 && !masks.contains(i), false);
+        List<Item> latest = new ArrayList<>();
+        for (Item group : library) {
+          // A series may simultaneously have an episode to resume and one to watch next.
+          Item next = null;
+          for (Item src : group.sources) {
+            if (src.kind > 0 && (src.anime() || group.anime())) {
+              next = src;
+              break;
+            }
+          }
+          if (next == null && group.kind < 0 && group.type == 3 && group.anime()) next = group;
+          if (next != null) {
+            next.sources = group.sources;
+            latest.add(next);
+          }
+        }
+        latest.sort((a, b) -> Long.compare(b.date, a.date));
+        add("Derniers épisodes", latest, false);
         shelf("Tous les animes", Item::anime, true);
         shelf("Univers Dragon Ball", i -> i.key.startsWith("dragon ball"), true);
         shelf(
@@ -574,10 +727,11 @@ public class Home extends Activity {
         add("Sources TV", inputs, false);
         break;
       case 7:
+        String needle = Item.searchable(query);
         shelf(
             "Résultats",
             i ->
-                norm(i.title).contains(norm(query))
+                i.matchesTitle(needle)
                     && (filter == 0
                         || i.sources.stream().anyMatch(x -> x.provider().equals(filters[filter]))),
             true);
@@ -658,25 +812,52 @@ public class Home extends Activity {
   void restoreRows() {
     cancelMove();
     String selected = identity(item());
-    Item previous = detail && item() != null ? item().sources.get(source) : null;
+    Item previous =
+        detail && item() != null && source >= 0 && source < item().sources.size()
+            ? item().sources.get(source)
+            : null;
     remember();
     rebuild();
     restorePositions();
+    // A row can move or disappear when an item enters Ma liste. Keep the
+    // selected source if the same work still has a visible card elsewhere.
+    if (detail && previous != null && !selected.equals(identity(item()))) {
+      outer:
+      for (int j = 0; j < rows.size(); j++) {
+        Row candidate = rows.get(j);
+        for (int i = 0; i < candidate.list.size(); i++) {
+          if (!selected.equals(identity(candidate.list.get(i)))) continue;
+          row = j;
+          candidate.index = i;
+          break outer;
+        }
+      }
+    }
     if (item() == null || !selected.equals(identity(item()))) {
+      if (detail) toast("Ce titre n’est plus disponible ici");
       detail = expanded = false;
       if (zone == 3) zone = 0;
       return;
     }
 
     if (detail) {
-      source = limit(source, item().sources.size());
+      int match = -1;
       for (int k = 0; k < item().sources.size(); k++)
         if (sameSource(item().sources.get(k), previous)) {
-          source = k;
+          match = k;
           break;
         }
+      if (match < 0) {
+        detail = expanded = false;
+        source = detailAction = scroll = 0;
+        toast("Source ou épisode indisponible • Choisis à nouveau");
+        refresh();
+        return;
+      }
+      source = match;
+      if (!hasSynopsis()) expanded = false;
       refresh();
-      detailAction = limit(detailAction, item().desc.isEmpty() ? 2 : 3);
+      detailAction = limit(detailAction, hasSynopsis() ? 3 : 2);
     }
     if (zone == 3) action = limit(action, actionCount());
   }
@@ -691,7 +872,33 @@ public class Home extends Activity {
   }
 
   int actionCount() {
-    return Navigation.actions(item().app, canMove());
+    return canHide() || canReview() ? 3 : Navigation.actions(item().app, canMove());
+  }
+
+  boolean canReview() {
+    return page == 4 && review.count() > 0;
+  }
+
+  boolean canHide() {
+    return item() != null
+        && item().kind == 0
+        && !item().input
+        && !item().app
+        && (HomeLayout.Shelf.RESUME.label.equals(current().title)
+            || "Animes en cours".equals(current().title));
+  }
+
+  void storeMasks() {
+    prefs.edit().putStringSet("hiddenResume23", masks.encodeAll()).apply();
+  }
+
+  void hideResume() {
+    if (!canHide()) return;
+    masks.hide(item());
+    storeMasks();
+    zone = 0;
+    restoreRows();
+    toast("Masqué pour ce profil • Réglages → Reprises masquées");
   }
 
   void cancelMove() {
@@ -705,10 +912,14 @@ public class Home extends Activity {
   }
 
   void go(int n) {
+    review.close();
+    pinPanel = null;
+    quickProfile = -1;
     cancelMove();
     settings = GENERAL;
     remember();
     page = menu = n;
+    if (page == 8) status = HomeStatus.service(this);
     zone = n == 7 ? 2 : 0;
     action = ky = kx = 0;
     detail = expanded = false;
@@ -726,9 +937,21 @@ public class Home extends Activity {
     saveList();
     toast(added ? "Ajouté à ma liste" : "Retiré de ma liste");
     if (page == 4 || page == 0) {
-      detail = false;
-      restoreRows();
+      // Rebuilding now could move a recommendation while the sheet is open.
+      if (!detail || !added) restoreRows();
     }
+  }
+
+  void closeSheet() {
+    detail = expanded = false;
+    if (page == 0 || page == 4) restoreRows();
+  }
+
+  boolean hasSynopsis() {
+    Item m = item();
+    if (m == null || source < 0 || source >= m.sources.size()) return false;
+    Item s = m.sources.get(source);
+    return !s.synopsis.isEmpty() || !s.desc.isEmpty() || !m.desc.isEmpty();
   }
 
   void record(String pkg) {
@@ -741,8 +964,9 @@ public class Home extends Activity {
   void launch(Item m) {
     try {
       if (m.input) {
-        if (m.state < 0) {
-          toast("Détection HDMI en cours");
+        if (!confirmedInput(m)) {
+          if (m.state == -2 || inputsFailed) retryInputs();
+          else toast(inputsSettling ? "Détection HDMI en cours" : "Entrée indisponible");
           return;
         }
         startActivity(
@@ -787,6 +1011,7 @@ public class Home extends Activity {
 
   protected void onActivityResult(int req, int result, Intent i) {
     super.onActivityResult(req, result, i);
+    if (backup.result(req, result, i)) return;
     if (req == 42 && result == RESULT_OK && i != null) {
       ArrayList<String> l = i.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
       if (l != null && !l.isEmpty()) {
@@ -796,7 +1021,16 @@ public class Home extends Activity {
     }
   }
 
-  static final int GENERAL = 0, PROFILES = 1, ROWS = 2;
+  static final int GENERAL = 0, PROFILES = 1, ROWS = 2, MASKS = 3;
+  static final int CINEMA = 7,
+      THEME = 8,
+      SUGGEST = 9,
+      HIDDEN = 10,
+      REVIEW = 11,
+      PINS = 12,
+      STATUS = 13,
+      BACKUP = 14;
+  List<String> maskedIds = Collections.emptyList();
   static final String[] OPTIONS = {"large", "motion", "compact", "roomy", HomeKeyService.WAKE};
   static final String[] SETTINGS = {
     "Profils locaux",
@@ -806,11 +1040,20 @@ public class Home extends Activity {
     "Menu rétractable",
     "Affiches grand format",
     "Toujours afficher KAME au réveil",
+    "Mode cinéma",
+    "Couleur du profil",
+    "Pour toi d’après",
+    "Reprises masquées",
+    "Ma liste · À identifier",
+    "Gérer les épingles",
+    "Service du bouton Home",
+    "Sauvegarde et restauration",
     "Réglages de la TV"
   };
   int settings;
 
   void showPanel(int panel) {
+    if (panel == MASKS) maskedIds = masks.sortedKeys();
     settings = panel;
     zone = 0;
     action = panel == PROFILES ? profile : 0;
@@ -854,6 +1097,7 @@ public class Home extends Activity {
   }
 
   int optionCount() {
+    if (settings == MASKS) return maskedIds.size() + 1;
     if (settings == ROWS) return layout.order.size() + 1;
     if (settings == PROFILES) return HomeLayout.PROFILES + (profile > 0 ? 1 : 0);
     return SETTINGS.length;
@@ -886,16 +1130,36 @@ public class Home extends Activity {
       return;
     }
     if (!ok) return;
-    if (settings == PROFILES) {
-      if (action == HomeLayout.PROFILES) renameProfile();
-      else {
-        selectProfile(action);
-        global.edit().putInt("profile22", profile).apply();
-        go(0);
-        toast("Profil • " + profileName(profile));
+    if (settings == MASKS) {
+      if (maskedIds.isEmpty()) {
+        back();
+        return;
       }
+      if (action == maskedIds.size()) masks.clear();
+      else masks.show(maskedIds.get(action));
+      storeMasks();
+      maskedIds = masks.sortedKeys();
+      action = limit(action, Math.max(1, maskedIds.size()));
+      toast("Reprises mises à jour");
+    } else if (settings == PROFILES) {
+      if (action == HomeLayout.PROFILES) renameProfile();
+      else changeProfile(action);
     } else if (action == 0) showPanel(PROFILES);
     else if (action == 1) showPanel(ROWS);
+    else if (action == CINEMA) {
+      cinema = !cinema;
+      prefs.edit().putBoolean("cinema", cinema).apply();
+    } else if (action == THEME) {
+      theme = Profiles.next(theme);
+      prefs.edit().putString("theme", theme).apply();
+    } else if (action == SUGGEST) {
+      listOnly = !listOnly;
+      prefs.edit().putBoolean("listOnly", listOnly).apply();
+    } else if (action == HIDDEN) showPanel(MASKS);
+    else if (action == REVIEW) review.open();
+    else if (action == PINS) pinPanel = new PinPanel(this);
+    else if (action == STATUS) HomeStatus.open(this);
+    else if (action == BACKUP) backup.open();
     else if (action == SETTINGS.length - 1) {
       try {
         startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
@@ -912,10 +1176,10 @@ public class Home extends Activity {
   void back() {
     if (move != null) cancelMove();
     else if (page == 8 && settings != GENERAL && zone != 1) {
-      action = settings == ROWS ? 1 : 0;
+      action = settings == ROWS ? 1 : settings == MASKS ? HIDDEN : 0;
       settings = GENERAL;
     } else if (expanded) expanded = false;
-    else if (detail) detail = false;
+    else if (detail) closeSheet();
     else if (zone == 3) zone = 0;
     else if (page == 7 && zone == 0) zone = 2;
     else if (zone != 1) {
@@ -939,11 +1203,30 @@ public class Home extends Activity {
   }
 
   boolean press(int k, int repeat) {
+    if (backup.restoring()) {
+      if (backup.retryNeeded() && confirm(k)) backup.open();
+      return true;
+    }
+    if (quickProfile >= 0) {
+      Profiles.key(this, k);
+      return true;
+    }
+    if (pinPanel != null) {
+      pinPanel.press(k);
+      return true;
+    }
+    if (review.active()) return review.press(k);
     int dx = k == KEYCODE_DPAD_LEFT ? -1 : k == KEYCODE_DPAD_RIGHT ? 1 : 0,
         dy = k == KEYCODE_DPAD_UP ? -1 : k == KEYCODE_DPAD_DOWN ? 1 : 0;
     boolean ok = confirm(k);
     Item m = item();
     Row r = current();
+    if (k == KEYCODE_MEDIA_PLAY || k == KEYCODE_MEDIA_PLAY_PAUSE) {
+      if (m == null || m.app || m.input || move != null || expanded || (zone != 0 && !detail))
+        return false;
+      if (repeat == 0) launch(detail ? m.sources.get(source) : preferred(m));
+      return true;
+    }
     if (k == KEYCODE_BACK) {
       back();
       return true;
@@ -966,7 +1249,7 @@ public class Home extends Activity {
         return true;
       }
       source = limit(source + dx, m.sources.size());
-      detailAction = limit(detailAction + dy, m.desc.isEmpty() ? 2 : 3);
+      detailAction = limit(detailAction + dy, hasSynopsis() ? 3 : 2);
       if (ok) {
         if (detailAction == 0) launch(m.sources.get(source));
         else if (detailAction == 1) toggle(m);
@@ -978,6 +1261,10 @@ public class Home extends Activity {
       return true;
     }
     if (zone == 1) {
+      if (menu == 0 && dy < 0 && repeat == 0) {
+        quickProfile = profile;
+        return true;
+      }
       menu = limit(menu + dy, nav.length);
       if (ok || dx > 0) {
         if (menu == page) zone = page == 7 ? 2 : 0;
@@ -1013,6 +1300,7 @@ public class Home extends Activity {
     }
     if (m == null) {
       if (page == 0 && ok && !loading) editLayout();
+      else if (canReview() && ok) review.open();
       else if (page == 7) zone = 2;
       else zone = 1;
       return true;
@@ -1040,6 +1328,8 @@ public class Home extends Activity {
           toast(added ? "Ajouté aux favoris" : "Retiré des favoris");
           restoreRows();
         } else if (action == 1 && !m.input) toggle(m);
+        else if (action == 2 && canReview()) review.open();
+        else if (action == 2 && canHide()) hideResume();
         else if (action == 2 && canMove()) {
           move = new FavoriteMove<>(order("fav"), r.list, r.index, a -> a.pkg);
           r.list = move.preview();
@@ -1061,6 +1351,8 @@ public class Home extends Activity {
   }
 
   void onReturnToHome() {
+    cancelHold();
+    backup.pause();
     detail = expanded = false;
     go(0);
   }
@@ -1082,8 +1374,19 @@ public class Home extends Activity {
   final Navigation.Hold hold = new Navigation.Hold();
 
   String focusedCard() {
+    if (backup.restoring() || quickProfile >= 0 || pinPanel != null || review.active()) return "";
     if (zone != 0 || detail || move != null || page == 7 || item() == null) return "";
-    return page + "/" + current().title + "/" + identity(item());
+    return page
+        + "/"
+        + current().title
+        + "/"
+        + identity(item())
+        + "/"
+        + item().pkg
+        + "/"
+        + item().season
+        + "/"
+        + item().ep;
   }
 
   final Runnable longOk =
@@ -1125,8 +1428,12 @@ public class Home extends Activity {
           screen.postDelayed(longOk, ViewConfiguration.getLongPressTimeout());
           return true;
         }
-      } else if (confirm(k) || k == KEYCODE_BACK || k == KEYCODE_MENU || k == KEYCODE_SEARCH)
-        return true;
+      } else if (confirm(k)
+          || k == KEYCODE_BACK
+          || k == KEYCODE_MENU
+          || k == KEYCODE_SEARCH
+          || k == KEYCODE_MEDIA_PLAY
+          || k == KEYCODE_MEDIA_PLAY_PAUSE) return true;
       else if (k < KEYCODE_DPAD_UP || k > KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
       if (press(k, repeat)) {
         refresh();
@@ -1143,12 +1450,14 @@ public class Home extends Activity {
     hdmi = new HdmiWatcher(this);
     screen = new Screen();
     setContentView(screen);
+    backup.recoverIfNeeded();
     data.execute(this::loadLogos);
     data.execute(this::trimCache);
   }
 
   protected void onResume() {
     super.onResume();
+    if (page == 8) status = HomeStatus.service(this);
     hdmi.start();
     refresh();
     preload();
@@ -1167,7 +1476,11 @@ public class Home extends Activity {
 
   @Override
   protected void onStop() {
+    backup.pause();
     if (hdmi != null) hdmi.stop();
+    review.close();
+    pinPanel = null;
+    quickProfile = -1;
     pool.pause();
     cancelHold();
     cancelMove();
@@ -1175,7 +1488,8 @@ public class Home extends Activity {
   }
 
   protected void onDestroy() {
-    if (hdmi != null) hdmi.stop();
+    backup.close();
+    if (hdmi != null) hdmi.close();
     screen.access.release();
     screen.removeCallbacks(screen.tick);
     cancelHold();
@@ -1223,7 +1537,13 @@ public class Home extends Activity {
     String clock = "";
     int alpha = 255;
 
+    boolean featured() {
+      return cinema && page < 5 && item() != null && !item().app && !item().input;
+    }
+
     void overlay(Bitmap next) {
+      int x = featured() ? 328 - left : 600;
+      int height = featured() ? 530 : 380;
       long now = SystemClock.uptimeMillis();
       if (next != lastHero && next != null) {
         oldHero = lastHero;
@@ -1232,11 +1552,11 @@ public class Home extends Activity {
       }
       boolean fade = prefs.getBoolean("motion", true) && oldHero != null && now - transition < 145;
       if (fade && next != null) {
-        art(oldHero, 600, 0, 680, 380, false);
+        art(oldHero, x, 0, 1280 - x, height, false);
         alpha = (int) ((now - transition) * 255 / 145);
         postInvalidateOnAnimation();
       } else if (!fade) oldHero = null;
-      art(next, 600, 0, 680, 380, false);
+      art(next, x, 0, 1280 - x, height, false);
       alpha = 255;
     }
 
@@ -1312,9 +1632,13 @@ public class Home extends Activity {
     }
 
     void lines(String s, int x, int y, int w, int size, int max) {
+      lines(s, x, y, w, size, max, false);
+    }
+
+    void lines(String s, int x, int y, int w, int size, int max, boolean scrolling) {
       List<String> l = wrap(s, w, size);
-      if (expanded) scroll = limit(scroll, Math.max(1, l.size() - max + 1));
-      int start = expanded ? scroll : 0;
+      if (scrolling) scroll = limit(scroll, Math.max(1, l.size() - max + 1));
+      int start = scrolling ? scroll : 0;
       for (int i = 0; i < max && start + i < l.size(); i++)
         txt(
             l.get(start + i) + (i == max - 1 && l.size() > start + max ? "…" : ""),
@@ -1480,7 +1804,7 @@ public class Home extends Activity {
       Row r = rows.get(index);
       int n = r.count(),
           w = (1040 + left) / (r.tall ? n : Math.min(n, Math.max(2, r.list.size()))) - 14,
-          h = y > 480 ? 130 : r.tall ? 217 : 154;
+          h = y > 480 ? 130 : r.tall ? 217 : featured() ? 198 : 154;
       txt(r.title, 211 - left, y, 22, white, 850);
       txt((r.index + 1) + " / " + r.list.size(), 1162, y, 17, muted, 100);
       for (int j = 0; j < n && r.start() + j < r.list.size(); j++) {
@@ -1520,14 +1844,12 @@ public class Home extends Activity {
     String listNotice() {
       if (selection.ambiguous == 0 && selection.missing == 0) return "";
       return join(
-              selection.ambiguous > 0
-                  ? selection.ambiguous + " en attente (plusieurs éditions)"
-                  : "",
+              selection.ambiguous > 0 ? selection.ambiguous + " à identifier" : "",
               selection.missing > 0
                   ? selection.missing
                       + (selection.missing == 1 ? " titre indisponible" : " titres indisponibles")
                   : "")
-          + ". Nouvelle vérification au prochain chargement.";
+          + ". Choisis À identifier pour gérer ces titres.";
     }
 
     void moveControls(Item m) {
@@ -1566,6 +1888,55 @@ public class Home extends Activity {
       }
     }
 
+    void mediaAction(int y) {
+      if (canHide()) pill("Masquer", 616, y, 132, zone == 3 && action == 2);
+      else if (canReview()) pill("À identifier", 616, y, 165, zone == 3 && action == 2);
+    }
+
+    void cinemaHero(Item m) {
+      int origin = 184 - left;
+      box(origin, 0, 1280 - origin, 530, 0, tint(m));
+      overlay(images.get(m.art));
+      box(origin, 0, 145, 530, 0, bg);
+      fade(origin + 144, 0, 670, 530, bg, 0x08090f1c, false);
+      fade(origin, 0, 805, 530, 0xc0090f1c, 0x00090f1c, false);
+      fade(origin, 158, 1280 - origin, 372, 0x00090f1c, bg, true);
+      c.save();
+      c.translate(-left, 0);
+      box(213, 67, 35, 3, 2, gold);
+      txt(
+          join(
+              m.provider().toUpperCase(Locale.ROOT),
+              m.kind == 0 ? "REPRENDRE" : m.label().toUpperCase(Locale.FRANCE)),
+          264,
+          75,
+          17,
+          gold,
+          600);
+      int size = m.title.length() > 39 ? 40 : 52;
+      List<String> title = wrap(m.title, 660, size);
+      int y = title.size() > 1 ? 144 : 177;
+      for (int i = 0; i < Math.min(title.size(), 2); i++)
+        txt(
+            title.get(i) + (i == 1 && title.size() > 2 ? "…" : ""),
+            210,
+            y + i * (size + 4),
+            size,
+            white,
+            680);
+      txt(m.meta(), 213, 240, 20, white, 675);
+      if (canReview() && !listNotice().isEmpty()) txt(listNotice(), 213, 270, 16, gold, 715);
+      pill("Voir la fiche", 212, 298, 174, zone == 3 && action == 0);
+      pill(
+          saved().contains(m.key) ? "✓ Dans ma liste" : "+  Ma liste",
+          398,
+          298,
+          205,
+          zone == 3 && action == 1);
+      mediaAction(298);
+      c.restore();
+    }
+
     void hero(Item m) {
       if (m == null) {
         txt(
@@ -1596,6 +1967,26 @@ public class Home extends Activity {
                 });
         }
         if (!loading && page == 4) lines(listNotice(), 211 - left, 245, 850, 19, 3);
+        if (!loading && canReview()) {
+          txt("OK    À identifier", 211 - left, 355, 22, gold, 690);
+          if (!detail)
+            access.add(
+                521,
+                "Ma liste · À identifier",
+                211 - left,
+                315,
+                600,
+                56,
+                zone == 0,
+                () -> {
+                  review.open();
+                  refresh();
+                });
+        }
+        return;
+      }
+      if (featured()) {
+        cinemaHero(m);
         return;
       }
       Bitmap b = images.get(m.art);
@@ -1653,7 +2044,7 @@ public class Home extends Activity {
       lines(desc, 212, 177, 550, 17, 2);
       pill(
           m.input
-              ? (m.state < 0 ? "Détection…" : "Afficher l’entrée")
+              ? (m.state == -2 ? "Réessayer" : m.state < 0 ? "Détection…" : "Afficher l’entrée")
               : m.app ? "Ouvrir" : "Voir la fiche",
           212,
           222,
@@ -1669,6 +2060,7 @@ public class Home extends Activity {
             205,
             zone == 3 && action == 1);
       if (m.app && canMove()) pill("Déplacer", 616, 222, 122, zone == 3 && action == 2);
+      if (!m.app && !m.input) mediaAction(222);
       if (m.app || m.input) {
         int x = m.input ? 398 : canMove() ? 750 : 616;
         pill(
@@ -1683,7 +2075,18 @@ public class Home extends Activity {
 
     void search() {
       txt("Recherche", 210, 53, 30, white, 300);
-      txt(query.isEmpty() ? "Un titre…" : query, 450, 54, 24, gold, 700);
+      txt(query.isEmpty() ? "Un titre…" : query, 450, 54, 24, gold, 575);
+      int count = rows.isEmpty() ? 0 : rows.get(0).list.size();
+      String summary =
+          count == 0 ? "Aucun résultat" : count + (count == 1 ? " résultat" : " résultats");
+      txt(summary, 1040, 53, 18, muted, 205);
+      if (!detail && access.active)
+        access.searchStatus(
+            join(
+                "Recherche",
+                query.isEmpty() ? "Tous les titres" : query,
+                filters[filter],
+                summary));
       String[] controls = {
         "Espace", "Effacer", "Tout effacer", "Filtre · " + filters[filter], "Micro"
       };
@@ -1721,7 +2124,7 @@ public class Home extends Activity {
         if (expanded)
           access.add(
               591,
-              first(m.sources.get(source).synopsis, m.desc),
+              first(s.synopsis, s.desc, m.desc),
               145,
               150,
               950,
@@ -1747,7 +2150,7 @@ public class Home extends Activity {
       }
       if (expanded) {
         txt(m.title, 145, 128, 34, white, 965);
-        lines(first(m.sources.get(source).synopsis, m.desc), 146, 182, 950, 22, 14);
+        lines(first(s.synopsis, s.desc, m.desc), 146, 182, 950, 22, 14, true);
         txt("↑ ↓  Lire     Retour  Fermer", 146, 631, 18, gold, 800);
         return;
       }
@@ -1761,6 +2164,7 @@ public class Home extends Activity {
       lines(
           first(
               s.synopsis,
+              s.desc,
               m.desc,
               "Les informations détaillées sont disponibles dans " + s.provider() + "."),
           483,
@@ -1797,7 +2201,7 @@ public class Home extends Activity {
           501,
           601,
           detailAction == 1);
-      if (!m.desc.isEmpty()) pill("Synopsis complet", 483, 554, 601, detailAction == 2);
+      if (hasSynopsis()) pill("Synopsis complet", 483, 554, 601, detailAction == 2);
       txt("Retour   Fermer", 483, 635, 17, muted, 450);
     }
 
@@ -1808,6 +2212,10 @@ public class Home extends Activity {
     }
 
     String optionName(int i) {
+      if (settings == MASKS)
+        return maskedIds.isEmpty()
+            ? "Aucune reprise masquée"
+            : i == maskedIds.size() ? "Tout réafficher" : masks.title(maskedIds.get(i));
       if (settings == GENERAL) return SETTINGS[i];
       if (settings == PROFILES)
         return i == HomeLayout.PROFILES ? "Renommer le profil actif" : profileName(i);
@@ -1816,6 +2224,7 @@ public class Home extends Activity {
     }
 
     String optionValue(int i) {
+      if (settings == MASKS) return i == maskedIds.size() ? "" : "Réafficher";
       if (settings == PROFILES) return i == profile ? "Actif" : "";
       if (settings == ROWS)
         return i == layout.order.size()
@@ -1823,11 +2232,25 @@ public class Home extends Activity {
             : layout.hidden.contains(layout.order.get(i)) ? "Masquée" : "Visible";
       if (i == 0) return profileName(profile);
       if (i == 1) return (layout.order.size() - layout.hidden.size()) + " / " + layout.order.size();
+      if (i == CINEMA) return cinema ? "Oui" : "Non";
+      if (i == THEME) return Profiles.label(theme);
+      if (i == SUGGEST) return listOnly ? "Ma liste" : "Liste + TV";
+      if (i == HIDDEN) return "" + masks.size();
+      if (i == REVIEW) return "" + review.count();
+      if (i == PINS) return "" + layout.pins.size();
+      if (i == STATUS) return status;
+      if (i == BACKUP) return "›";
       if (i == SETTINGS.length - 1) return "›";
       return option(i) ? "Oui" : "Non";
     }
 
     String help() {
+      if (settings == MASKS)
+        return maskedIds.isEmpty()
+            ? "Maintiens OK sur un titre de Reprendre puis choisis Masquer. Le suivi Android TV"
+                  + " reste intact."
+            : "Réaffiche une reprise pour ce profil. Elle reviendra si Android TV la propose"
+                  + " encore.";
       if (settings == ROWS) {
         if (action == layout.order.size())
           return "Retrouve l’ordre initial et affiche toutes les rangées. Tes épingles et tes"
@@ -1836,8 +2259,8 @@ public class Home extends Activity {
             + " réafficher. Elle apparaîtra dès qu’elle aura du contenu.";
       }
       if (settings == PROFILES || action == 0)
-        return "Chaque profil garde sa liste, ses favoris, ses épingles et ses réglages. La reprise"
-            + " des vidéos reste partagée via Android TV.";
+        return "Sur l’accueil, appuie sur Retour puis Haut pour changer de profil. Les listes et"
+            + " épingles sont personnelles. La reprise Android TV reste partagée.";
       switch (action) {
         case 1:
           return "Choisis l’ordre des rangées et masque celles que tu ne regardes pas. Maintiens OK"
@@ -1852,8 +2275,34 @@ public class Home extends Activity {
         case 5:
           return "Affiche cinq grandes affiches par rangée au lieu de sept.";
         case 6:
-          return "Ce réglage concerne tous les profils. Le service d’accessibilité KAME • Bouton"
-              + " Home doit être actif sur la TV.";
+          return "Option commune aux quatre profils. Le service du bouton Home doit être actif. "
+              + "État du service • "
+              + status;
+        case CINEMA:
+          return "Donne plus de place à l’image avec une seule rangée à la fois, sans résumé sur"
+                     + " l’accueil. Bas passe à la rangée suivante.";
+        case THEME:
+          return "Choisis la couleur de sélection de ce profil. OK passe à la couleur suivante.";
+        case SUGGEST:
+          return listOnly
+              ? "Seuls les titres de Ma liste orientent les suggestions. Si la liste est vide, le"
+                    + " classement reste neutre."
+              : "Les suggestions tiennent compte de Ma liste et des reprises partagées de la TV. OK"
+                    + " limite les suggestions à Ma liste.";
+        case HIDDEN:
+          return "Réaffiche les reprises masquées pour ce profil. L’historique des plateformes ne"
+                     + " change pas.";
+        case REVIEW:
+          return "Identifie les éditions en attente dans Ma liste ou retire une ancienne entrée"
+                     + " après confirmation.";
+        case PINS:
+          return "Déplace une épingle, associe une nouvelle entrée HDMI ou détache une carte, même"
+                     + " hors ligne.";
+        case STATUS:
+          return HomeStatus.summary(Home.this);
+        case BACKUP:
+          return "Sauvegarde ou restaure les quatre profils de KAME et les options communes. Les"
+                     + " comptes des plateformes sont exclus.";
         default:
           return "Ouvre les paramètres système Android TV.";
       }
@@ -1861,17 +2310,43 @@ public class Home extends Activity {
 
     void settingsPanel() {
       String heading =
-          settings == GENERAL ? "Réglages" : settings == ROWS ? SETTINGS[1] : SETTINGS[0];
+          settings == GENERAL
+              ? "Réglages"
+              : settings == ROWS ? SETTINGS[1] : settings == MASKS ? SETTINGS[HIDDEN] : SETTINGS[0];
       txt(
-          settings == GENERAL ? "KAME    /    2.2.1" : "RÉGLAGES    /    KAME",
+          settings == GENERAL ? "KAME    /    2.3" : "RÉGLAGES    /    KAME",
           224,
           52,
           16,
           gold,
           510);
       txt(heading, 222, 103, 37, white, 850);
-      for (int i = 0; i < optionCount(); i++) {
-        int y = 139 + i * 61;
+      int start = Math.max(0, Math.min(action - 4, optionCount() - 8));
+      if (optionCount() > 8) {
+        txt((action + 1) + " / " + optionCount(), 707, 101, 17, muted, 105);
+        box(811, 139, 4, 478, 2, panel);
+        float bar = Math.max(12f, 478f * 8 / optionCount());
+        box(811, 139 + start * (478 - bar) / (optionCount() - 8), 4, bar, 2, gold);
+        for (int d : new int[] {-1, 1}) {
+          boolean up = d < 0;
+          if (up ? start == 0 : start + 8 == optionCount()) continue;
+          access.add(
+              up ? 385 : 386,
+              up ? "Options précédentes" : "Options suivantes",
+              222,
+              up ? 103 : 618,
+              581,
+              34,
+              false,
+              () -> {
+                zone = 0;
+                action = limit(action + d * 6, optionCount());
+                refresh();
+              });
+        }
+      }
+      for (int i = start; i < Math.min(optionCount(), start + 8); i++) {
+        int y = 139 + (i - start) * 61;
         boolean on = zone == 0 && action == i;
         String name = optionName(i), value = optionValue(i);
         box(222, y, 581, 51, 12, on ? gold : panel);
@@ -1909,7 +2384,7 @@ public class Home extends Activity {
           continue;
         }
         access.add(
-            300 + 10 * settings + i,
+            settings == MASKS ? 20000 + i : 300 + 10 * settings + i,
             join(name, value, on ? help() : ""),
             222,
             y,
@@ -1928,6 +2403,14 @@ public class Home extends Activity {
       txt(profileName(profile), 864, 249, 30, white, 335);
       box(865, 275, 334, 1, 0, 0xff334358);
       lines(help(), 865, 318, 321, 19, 8);
+      if (settings == GENERAL && action == THEME) {
+        String[] shades = {"gold", "ice", "mint", "rose"};
+        for (int i = 0; i < shades.length; i++) {
+          int x = 866 + 82 * i;
+          if (shades[i].equals(theme)) box(x - 5, 499, 65, 36, 12, white);
+          box(x, 504, 55, 26, 9, Profiles.color(shades[i]));
+        }
+      }
       if (settings == ROWS && action < layout.order.size()) {
         for (int d : new int[] {-1, 1}) {
           int x = d < 0 ? 864 : 1037;
@@ -1955,9 +2438,9 @@ public class Home extends Activity {
                 ? "OK     " + (action == HomeLayout.PROFILES ? "Renommer" : "Choisir ce profil")
                 : settings == ROWS
                     ? "OK     Rétablir"
-                    : action < 2 || action == SETTINGS.length - 1
-                        ? "OK     Ouvrir"
-                        : "OK     Modifier";
+                    : settings == MASKS
+                        ? (maskedIds.isEmpty() ? "OK     Retour" : "OK     Réafficher")
+                        : action < 2 || action >= HIDDEN ? "OK     Ouvrir" : "OK     Modifier";
         txt(note, 865, 574, 18, gold, 321);
       }
     }
@@ -2055,6 +2538,38 @@ public class Home extends Activity {
       left = compact ? 92 : 0;
       c.scale(getWidth() / 1280f, getHeight() / 720f);
       c.drawColor(bg);
+      gold = Profiles.color(theme);
+      if (backup.retryNeeded()) {
+        txt("Restauration interrompue", 145, 269, 38, white, 990);
+        txt(
+            "Libère de l’espace dans les réglages Android si nécessaire.",
+            145,
+            319,
+            21,
+            muted,
+            990);
+        txt("OK    Réessayer la récupération", 145, 405, 23, gold, 990);
+        access.add(
+            909,
+            "Restauration interrompue. Réessayer la récupération",
+            145,
+            358,
+            810,
+            64,
+            true,
+            backup::open);
+        access.end();
+        c.restore();
+        return;
+      }
+      if (quickProfile >= 0 || pinPanel != null || review.active()) {
+        if (quickProfile >= 0) Profiles.draw(Home.this, this);
+        else if (pinPanel != null) pinPanel.draw(this);
+        else review.draw(this);
+        access.end();
+        c.restore();
+        return;
+      }
       long ms = SystemClock.uptimeMillis() - changed;
       zoom = prefs.getBoolean("motion", true) ? 1 + .025f * Math.min(1, ms / 140f) : 1;
       if (ms < 140 && zone == 0 && !detail && prefs.getBoolean("motion", true))
@@ -2064,8 +2579,8 @@ public class Home extends Activity {
       else {
         hero(item());
         if (!rows.isEmpty()) {
-          rail(row, 309);
-          if (row + 1 < rows.size()) rail(row + 1, current().tall ? 588 : 511);
+          rail(row, featured() ? 403 : 309);
+          if (!featured() && row + 1 < rows.size()) rail(row + 1, current().tall ? 588 : 511);
         }
       }
       if (compact) {
@@ -2076,6 +2591,8 @@ public class Home extends Activity {
           if (i == page) box(17, y, 56, 43, 12, 0xff30384a);
           icon(i, y);
         }
+        box(27, 598, 36, 36, 18, gold);
+        txt(Profiles.badge(Home.this, profile), 38, 623, 19, ink, 24);
         txt(clock, 19, 665, 18, white, 70);
       } else {
         box(0, 0, 183, 720, 0, 0xff0d1626);
@@ -2096,6 +2613,19 @@ public class Home extends Activity {
         txt(clock, 26, 665, 25, white, 150);
       }
       if (!detail && move == null && access.active)
+        access.add(
+            20,
+            "Changer de profil. Profil actif " + profileName(profile),
+            10,
+            596,
+            162 - left,
+            44,
+            false,
+            () -> {
+              quickProfile = profile;
+              refresh();
+            });
+      if (!detail && move == null && access.active)
         for (int i = 0; i < nav.length; i++) {
           int target = i;
           access.add(
@@ -2113,7 +2643,8 @@ public class Home extends Activity {
           move != null
               ? "← →   Déplacer       OK   Enregistrer       Retour   Annuler"
               : zone == 1
-                  ? "↑ ↓   Rubriques       OK   Ouvrir       Retour   "
+                  ? (menu == 0 ? "↑   Profils       ↓   Rubriques" : "↑ ↓   Rubriques")
+                      + "       OK   Ouvrir       Retour   "
                       + (page == 0 ? "Quitter" : "Accueil")
                   : page == 8
                       ? settings == ROWS
@@ -2134,7 +2665,11 @@ public class Home extends Activity {
                                           ? ""
                                           : item().app || item().input
                                               ? "       OK long   Actions"
-                                              : "       Menu   Ma liste"),
+                                              : (canHide() || canReview()
+                                                  ? "       OK long   Actions       Lecture  "
+                                                        + " Lancer"
+                                                  : "       Menu   Ma liste       Lecture  "
+                                                        + " Lancer")),
           211 - left,
           696,
           16,

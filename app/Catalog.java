@@ -78,6 +78,33 @@ final class Catalog {
   // Only opaque fingerprints of provider values and destinations go into preferences.
   private static final String PREFIX = "k22:";
   private static final String SEP = "\u241f";
+  private static final String WAIT = "k23-wait:";
+  private static final String CHOICE = "k23-choice:";
+
+  // Extract a display name from legacy keys, never display opaque provider values.
+  static String entryKey(String entry) {
+    if (entry.startsWith(WAIT)) return entry.substring(WAIT.length());
+    if (entry.startsWith(CHOICE)) return entry.substring(CHOICE.length());
+    int end = entry.indexOf(':', PREFIX.length());
+    if (entry.startsWith(PREFIX) && end > PREFIX.length() && entry.indexOf(SEP, end) >= 0)
+      return entry.substring(end + 1);
+    return entry;
+  }
+
+  static String titleOf(String entry) {
+    String key = entryKey(entry);
+    int sep = key.indexOf(SEP);
+    if (sep >= 0) return key.substring(0, sep);
+    return key.replaceFirst("\\|-?\\d+\\|(?:\\d{4})?$", "");
+  }
+
+  static String yearOf(String entry) {
+    String key = entryKey(entry);
+    int last = Math.max(key.lastIndexOf(SEP), key.lastIndexOf('|'));
+    if (last < 0) return "";
+    String value = key.substring(last + 1);
+    return value.matches("\\d{4}") ? value : "";
+  }
 
   private static String fingerprint(MessageDigest digest, Source s, String field, String value) {
     String input = s.pkg + "\0" + field + "\0" + value;
@@ -163,8 +190,23 @@ final class Catalog {
     Selection resolve(Set<String> saved, boolean incomplete) {
       Map<String, Set<String>> selected = new LinkedHashMap<>();
       Set<String> pending = new LinkedHashSet<>();
-      int ambiguous = 0;
+      Set<String> ambiguous = new HashSet<>(), explicit = new HashSet<>();
       for (String entry : saved) {
+        if (entry.startsWith(WAIT)) {
+          // A legacy title which had several matches must not be assigned to
+          // the last available remake when a different edition goes offline.
+          pending.add(entry);
+          ambiguous.add(entry);
+          continue;
+        }
+        if (entry.startsWith(CHOICE)) {
+          String chosen = entryKey(entry);
+          if (byKey.containsKey(chosen)) {
+            explicit.add(chosen);
+            selected.computeIfAbsent(chosen, k -> new LinkedHashSet<>()).add(entry);
+          } else pending.add(entry);
+          continue;
+        }
         int end = entry.indexOf(':', PREFIX.length());
         String original = entry;
         Set<String> ids = new HashSet<>();
@@ -174,8 +216,9 @@ final class Catalog {
         }
         String key = lookup(original, ids, incomplete);
         if (key == null || key.isEmpty()) {
-          pending.add(entry);
-          if (key != null) ambiguous++;
+          String held = key != null && ids.isEmpty() && !incomplete ? WAIT + entry : entry;
+          pending.add(held);
+          if (key != null) ambiguous.add(held);
         } else {
           Set<String> values = selected.computeIfAbsent(key, k -> new LinkedHashSet<>());
           if (incomplete) values.add(entry);
@@ -183,7 +226,10 @@ final class Catalog {
         }
       }
       // A failing query must not rewrite another provider's saved identities.
-      if (!incomplete) selected.replaceAll((key, ids) -> Collections.singleton(encode(key, ids)));
+      if (!incomplete)
+        selected.replaceAll(
+            (key, ids) ->
+                Collections.singleton(explicit.contains(key) ? CHOICE + key : encode(key, ids)));
       return new Selection(this, selected, pending, ambiguous);
     }
   }
@@ -193,15 +239,19 @@ final class Catalog {
     final int ambiguous, missing;
     private final Index index;
     private final Map<String, Set<String>> selected;
-    private final Set<String> pending;
+    final Set<String> pending, undecided;
 
     private Selection(
-        Index index, Map<String, Set<String>> selected, Set<String> pending, int ambiguous) {
+        Index index,
+        Map<String, Set<String>> selected,
+        Set<String> pending,
+        Set<String> undecided) {
       this.index = index;
       this.selected = selected;
       this.keys = Collections.unmodifiableSet(selected.keySet());
-      this.pending = pending;
-      this.ambiguous = ambiguous;
+      this.pending = Collections.unmodifiableSet(pending);
+      this.undecided = Collections.unmodifiableSet(undecided);
+      ambiguous = undecided.size();
       missing = pending.size() - ambiguous;
       Set<String> entries = new LinkedHashSet<>(pending);
       for (Set<String> originals : selected.values()) entries.addAll(originals);
@@ -213,7 +263,26 @@ final class Catalog {
       Map<String, Set<String>> next = new LinkedHashMap<>(selected);
       if (next.remove(key) == null)
         next.put(key, Collections.singleton(index.encode(key, Collections.emptySet())));
-      return new Selection(index, next, pending, ambiguous);
+      return new Selection(index, next, pending, undecided);
+    }
+
+    boolean candidate(String entry, String key) {
+      return pending.contains(entry)
+          && index.byKey.containsKey(key)
+          && titleOf(entry).equals(titleOf(key));
+    }
+
+    // Exactly one pending record is replaced or discarded. The UI confirms
+    // the action separately and checks this snapshot before committing.
+    Selection review(String entry, String chosen) {
+      if (!pending.contains(entry) || (chosen != null && !candidate(entry, chosen))) return this;
+      Set<String> waiting = new LinkedHashSet<>(pending);
+      Set<String> conflicts = new HashSet<>(undecided);
+      waiting.remove(entry);
+      conflicts.remove(entry);
+      Map<String, Set<String>> next = new LinkedHashMap<>(selected);
+      if (chosen != null) next.put(chosen, Collections.singleton(CHOICE + chosen));
+      return new Selection(index, next, waiting, conflicts);
     }
   }
 

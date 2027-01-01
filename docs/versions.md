@@ -6,6 +6,7 @@
 
 | Version | Code Android | Évolution | Installation |
 | --- | ---: | --- | --- |
+| [2.3](https://github.com/John6810/kame-lounge/releases/tag/v2.3) | 24 | Mode cinéma, thèmes, changement rapide de profil, gestion des épingles et sauvegardes. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.3/KAME-V2.3.apk) |
 | [2.2.1](https://github.com/John6810/kame-lounge/releases/tag/v2.2.1) | 23 | Correction de la détection HDMI tardive et du retour des épingles après la veille. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.2.1/KAME-V2.2.1.apk) |
 | [2.2](https://github.com/John6810/kame-lounge/releases/tag/v2.2) | 22 | Profils, rangées personnalisables et épingles pour les applications et les entrées HDMI. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.2/KAME-V2.2.apk) |
 | [2.1](https://github.com/John6810/kame-lounge/releases/tag/v2.1) | 21 | Navigation à la télécommande, service du bouton Home et retour au réveil. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.1/KAME-V2.1.apk) |
@@ -31,4 +32,4 @@ Les APK des [publications GitHub](https://github.com/John6810/kame-lounge/releas
 
 L’historique public a été reconstitué par version. Le code Java, les manifestes et les ressources des applications sont conservés. Les scripts de compilation sont adaptés à un environnement sans clé de publication. Les visuels de l’interface sont issus du simulateur PC, avec des données fictives.
 
-Dans `app/`, lancer `./test.ps1` pour exécuter les 8 suites de tests PC avec des données fictives.
+Dans `app/`, lancer `./test.ps1` pour exécuter les 12 suites de tests PC avec des données fictives.

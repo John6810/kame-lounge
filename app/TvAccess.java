@@ -27,11 +27,14 @@ final class TvAccess extends AccessibilityNodeProvider {
   String lastLabel = "";
   final SourceLabel sourceChanges = new SourceLabel();
   String currentSource;
+  String search, lastSearch;
+  private final Runnable speakSearch = this::announceSearch;
   boolean active;
 
   AccessibilityManager.AccessibilityStateChangeListener listener;
 
   void release() {
+    host.removeCallbacks(speakSearch);
     manager.removeAccessibilityStateChangeListener(listener);
   }
 
@@ -46,6 +49,7 @@ final class TvAccess extends AccessibilityNodeProvider {
   void begin() {
     active = manager.isEnabled();
     currentSource = null;
+    search = null;
     targets.clear();
     cursor = -1;
   }
@@ -65,7 +69,28 @@ final class TvAccess extends AccessibilityNodeProvider {
     if (targets.containsKey(id)) currentSource = label;
   }
 
+  void searchStatus(String label) {
+    search = label;
+    add(249, label, 450, 15, 795, 46, false, null);
+  }
+
+  private void announceSearch() {
+    if (active
+        && search != null
+        && search.equals(lastSearch)
+        && host.isShown()
+        && host.hasWindowFocus()) {
+      host.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+      host.announceForAccessibility(search);
+    }
+  }
+
   void end() {
+    if (!Objects.equals(search, lastSearch)) {
+      host.removeCallbacks(speakSearch);
+      lastSearch = search;
+      if (search != null && !host.postDelayed(speakSearch, 450)) announceSearch();
+    }
     boolean changedSource = sourceChanges.changed(currentSource);
     if (!active) return;
     if (!targets.containsKey(focused)) focused = -1;
@@ -105,7 +130,7 @@ final class TvAccess extends AccessibilityNodeProvider {
     if (t == null || host.getParent() == null) return;
     AccessibilityEvent e = AccessibilityEvent.obtain(type);
     e.setPackageName(host.getContext().getPackageName());
-    e.setClassName("android.widget.Button");
+    e.setClassName(t.click == null ? "android.widget.TextView" : "android.widget.Button");
     e.setSource(host, id);
     e.setEnabled(true);
     e.setContentDescription(t.label);
@@ -126,11 +151,11 @@ final class TvAccess extends AccessibilityNodeProvider {
     n.setSource(host, id);
     n.setParent(host);
     n.setPackageName(host.getContext().getPackageName());
-    n.setClassName("android.widget.Button");
+    n.setClassName(t.click == null ? "android.widget.TextView" : "android.widget.Button");
     n.setContentDescription(t.label);
     n.setVisibleToUser(host.isShown());
     n.setEnabled(true);
-    n.setClickable(true);
+    n.setClickable(t.click != null);
     n.setFocusable(true);
     n.setFocused(cursor == id);
     n.setAccessibilityFocused(focused == id);
@@ -140,7 +165,7 @@ final class TvAccess extends AccessibilityNodeProvider {
     Rect screen = new Rect(t.rect);
     screen.offset(offset[0], offset[1]);
     n.setBoundsInScreen(screen);
-    n.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+    if (t.click != null) n.addAction(AccessibilityNodeInfo.ACTION_CLICK);
     n.addAction(
         id == focused
             ? AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
@@ -157,7 +182,7 @@ final class TvAccess extends AccessibilityNodeProvider {
     if (id == HOST_VIEW_ID) return host.performAccessibilityAction(action, args);
     Target t = targets.get(id);
     if (t == null) return false;
-    if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+    if (action == AccessibilityNodeInfo.ACTION_CLICK && t.click != null) {
       t.click.run();
       return true;
     }

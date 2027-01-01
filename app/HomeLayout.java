@@ -24,6 +24,7 @@ final class HomeLayout {
   final List<Shelf> order = new ArrayList<>();
   final Set<Shelf> hidden = EnumSet.noneOf(Shelf.class);
   final Set<String> pins = new LinkedHashSet<>();
+  final Map<String, String> pinNames = new LinkedHashMap<>();
 
   HomeLayout(String layout, String shortcuts) {
     for (String part : layout.split(",")) {
@@ -67,8 +68,64 @@ final class HomeLayout {
   }
 
   boolean togglePin(String id) {
-    if (pins.remove(id)) return false;
+    if (pins.remove(id)) {
+      pinNames.remove(id);
+      return false;
+    }
     pins.add(id);
+    return true;
+  }
+
+  // Only labels are cached. Never infer that two HDMI identifiers are equivalent.
+  boolean rememberPin(String id, String label) {
+    if (!pins.contains(id) || label == null) return false;
+    String clean = label.replaceAll("\\p{Cc}", " ").trim();
+    if (clean.length() > 120)
+      clean = clean.substring(0, Character.isHighSurrogate(clean.charAt(119)) ? 119 : 120).trim();
+    return !clean.isEmpty() && !clean.equals(pinNames.put(id, clean));
+  }
+
+  void loadPinNames(String raw) {
+    pinNames.clear();
+    Base64.Decoder decoder = Base64.getUrlDecoder();
+    for (String part : raw.split(",")) {
+      int split = part.indexOf(':');
+      if (split <= 0) continue;
+      try {
+        rememberPin(
+            new String(decoder.decode(part.substring(0, split)), StandardCharsets.UTF_8),
+            new String(decoder.decode(part.substring(split + 1)), StandardCharsets.UTF_8));
+      } catch (IllegalArgumentException obsolete) {
+        // A bad label must never invalidate its shortcut.
+      }
+    }
+  }
+
+  String encodePinNames() {
+    Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+    StringJoiner names = new StringJoiner(",");
+    for (String id : pins) {
+      String label = pinNames.get(id);
+      if (label != null)
+        names.add(
+            encoder.encodeToString(id.getBytes(StandardCharsets.UTF_8))
+                + ":"
+                + encoder.encodeToString(label.getBytes(StandardCharsets.UTF_8)));
+    }
+    return names.toString();
+  }
+
+  boolean replacePin(String previous, String next, String label) {
+    if (!previous.startsWith("input:")
+        || !next.startsWith("input:")
+        || !pins.contains(previous)
+        || pins.contains(next)) return false;
+    List<String> ordered = new ArrayList<>(pins);
+    ordered.set(ordered.indexOf(previous), next);
+    pins.clear();
+    pins.addAll(ordered);
+    pinNames.remove(previous);
+    rememberPin(next, label);
     return true;
   }
 

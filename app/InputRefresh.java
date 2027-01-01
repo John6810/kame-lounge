@@ -12,9 +12,11 @@ final class InputRefresh<T> {
   private final Consumer<Runnable> cancel;
   private static final long[] CHECKS_MS = {1500, 4500, 10000, 20000, 35000};
   private final Runnable changed = this::request;
+  private final Runnable retry = this::request;
+  private Runnable deadline;
   private final Runnable[] checks = new Runnable[CHECKS_MS.length];
   private volatile int generation;
-  private boolean active, busy, pending, settling;
+  private boolean active, busy, pending, settling, retried;
 
   InputRefresh(
       Executor worker,
@@ -41,7 +43,21 @@ final class InputRefresh<T> {
       checks[i] =
           () -> {
             if (generation != ticket || !active) return;
-            if (last) settling = false;
+            if (last) {
+              settling = false;
+              // A stuck binder call may never deliver even a null snapshot. Abandon
+              // this generation but continue accepting input callbacks and manual retries.
+              deadline =
+                  () -> {
+                    if (!active || ticket != generation || deadline == null) return;
+                    deadline = null;
+                    generation++;
+                    busy = pending = retried = false;
+                    cancel.accept(retry);
+                    publish.accept(null, false);
+                  };
+              schedule.accept(deadline, 8000L);
+            }
             request();
           };
       schedule.accept(checks[i], CHECKS_MS[i]);
@@ -57,9 +73,16 @@ final class InputRefresh<T> {
 
   void stop() {
     generation++;
-    active = busy = pending = settling = false;
+    active = busy = pending = settling = retried = false;
     cancel.accept(changed);
+    cancel.accept(retry);
+    clearDeadline();
     for (Runnable r : checks) if (r != null) cancel.accept(r);
+  }
+
+  private void clearDeadline() {
+    if (deadline != null) cancel.accept(deadline);
+    deadline = null;
   }
 
   private void request() {
@@ -70,6 +93,8 @@ final class InputRefresh<T> {
     }
     busy = true;
     final int ticket = generation;
+    // A snapshot requested before the final deadline can still arrive after it.
+    final boolean provisional = settling;
     worker.execute(
         () -> {
           if (ticket != generation) return;
@@ -78,7 +103,24 @@ final class InputRefresh<T> {
               () -> {
                 if (!active || ticket != generation) return;
                 busy = false;
-                if (snapshot != null) publish.accept(snapshot, settling);
+                if (snapshot != null) {
+                  if (!provisional) clearDeadline();
+                  cancel.accept(retry);
+                  retried = false;
+                  publish.accept(snapshot, provisional);
+                } else if (!provisional) {
+                  // A failed read is not an empty input list. Give the service one more
+                  // chance, then expose an explicit retry instead of an endless spinner.
+                  cancel.accept(retry);
+                  if (retried) {
+                    retried = false;
+                    clearDeadline();
+                    publish.accept(null, false);
+                  } else {
+                    retried = true;
+                    schedule.accept(retry, 2000L);
+                  }
+                }
                 if (pending) {
                   pending = false;
                   request();

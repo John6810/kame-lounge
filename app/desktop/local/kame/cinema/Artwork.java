@@ -6,8 +6,10 @@ import android.graphics.Bitmap;
 final class Artwork {
   Artwork(Home home) {}
 
+  final java.util.Map<String, Bitmap> fixtures = new java.util.HashMap<>();
+
   Bitmap get(String key) {
-    return null;
+    return fixtures.get(key);
   }
 
   void begin(Home.Item item) {}

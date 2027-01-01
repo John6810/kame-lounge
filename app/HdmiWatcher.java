@@ -5,12 +5,14 @@ import android.media.tv.TvInputManager;
 import android.os.Handler;
 import android.os.Looper;
 import java.util.*;
+import java.util.concurrent.*;
 import local.kame.cinema.Home.Item;
 
 /** No tuning or CEC commands. Observe only inputs made visible by Android TV. */
 final class HdmiWatcher extends TvInputManager.TvInputCallback {
   private final Handler ui = new Handler(Looper.getMainLooper());
   private final Home home;
+  private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final TvInputManager manager;
   private final InputRefresh<List<Item>> refresh;
   private boolean registered;
@@ -20,7 +22,7 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
     manager = home.getSystemService(TvInputManager.class);
     refresh =
         new InputRefresh<>(
-            home.data,
+            worker,
             ui::post,
             this::read,
             home::publishInputs,
@@ -29,7 +31,12 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
   }
 
   void start() {
-    if (manager == null) return;
+    if (worker.isShutdown()) return;
+    home.beginInputs();
+    if (manager == null) {
+      home.publishInputs(null, false);
+      return;
+    }
     if (!registered) {
       try {
         manager.registerCallback(this, ui);
@@ -39,6 +46,12 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
       }
     }
     refresh.start();
+  }
+
+  void close() {
+    stop();
+    worker.shutdownNow();
+    ui.removeCallbacksAndMessages(null);
   }
 
   void stop() {

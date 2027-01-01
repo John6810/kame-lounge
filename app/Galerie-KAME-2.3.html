@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>KAME 2.3 · Galerie PC</title>
+<style>
+:root{color-scheme:dark;--bg:#090f1c;--panel:#131e30;--muted:#b9c9dd;--gold:#ffda99;--line:#253751}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fafbff;font:16px/1.53 system-ui,sans-serif}
+main{width:min(1190px,93%);margin:2rem auto}header,nav,footer{display:flex;align-items:center;gap:1.2rem;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding-bottom:1.2rem}header b{font-size:1.32rem;color:var(--gold);letter-spacing:.3em}header span{margin-right:auto;letter-spacing:.06em}
+a{color:var(--gold)}nav a{text-decoration:none;border-bottom:1px solid #ffda9988}a:focus-visible,summary:focus-visible{outline:3px solid #8fcaff;outline-offset:3px}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(2rem,4vw,3.8rem);letter-spacing:-.04em;line-height:1.15;margin:1.65rem 0 .65rem}
+p{color:var(--muted);max-width:780px}nav{margin:1rem 0 1.6rem;gap:.55rem 1.4rem}
+h2{font-size:clamp(1.48rem,2.4vw,2rem);margin:2.1rem 0 1rem;letter-spacing:-.02em}
+h2 span,small{font-size:.84rem;letter-spacing:.12em;color:var(--gold);margin-right:.9rem;font-weight:650}
+h3{font-size:1.14rem;margin-bottom:.3rem}.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.2rem}
+figure{background:var(--panel);border:1px solid var(--line);border-radius:1rem;overflow:hidden}
+figure:focus-within,figure:hover{border-color:var(--gold)}figcaption{padding:1rem 1.3rem 1.25rem}
+img{display:block;width:100%;height:auto}figure a{display:block;cursor:zoom-in}
+section{scroll-margin:1.2rem}footer{margin-top:2.4rem;border-top:1px solid var(--line);padding:1.5rem 0}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1.3rem}
+.compare input{position:absolute;opacity:0}.compare label{cursor:pointer;background:var(--panel);color:var(--muted);font-weight:600;text-align:center;padding:.74rem;border-radius:.75rem}
+.compare input:checked+label{background:var(--gold);color:var(--bg)}.compare input:focus-visible+label{outline:3px solid #90c9ff;outline-offset:3px}
+.compare figure{display:none;grid-column:1/-1}
+#classic:checked~.classic,#wide:checked~.wide{display:block}
+@media(max-width:720px){.gallery{grid-template-columns:1fr}main{margin:1rem auto}header{gap:.7rem}.compare{gap:.7rem}}
+@media print{body,figure,.compare label{background:white;color:black}p,small,header b,a,h2 span{color:#172130}.compare figure{display:block}figure{break-inside:avoid}nav,.compare label,.compare input{display:none}}
+</style></head>
+<body><main id="haut"><header><b>KAME</b><span>CINÉMATHÈQUE &nbsp; / &nbsp; 2.3</span><a href="README.md">Guide</a><a href="Tests-V2.3.txt">Tests PC</a></header>
+<h1>Le nouvel accueil, en 22 écrans</h1>
+<p>Rendus du lanceur sur PC, avec des paysages et des titres de démonstration. La TV n’a pas été sollicitée. Clique sur chaque image pour l’ouvrir à sa taille d’origine.</p>
+<nav><a href="#s0">Accueil et profils</a><a href="#s1">Médiathèque</a><a href="#s2">Épingles et HDMI</a><a href="#s3">Réglages et sauvegarde</a></nav>
+<section id="s0"><h2><span>01</span>Accueil et profils</h2>
+<div class="compare" role="group" aria-label="Comparer les deux présentations"><input type="radio" id="classic" name="mode"><label for="classic">Classique · Or</label><input type="radio" id="wide" name="mode" checked><label for="wide">Cinéma · Glacier</label><figure class="classic"><a href="apercus/accueil-23.png"><img src="apercus/accueil-23.png" width="1280" height="720" alt="Accueil classique" ></a><figcaption><h3>Accueil classique</h3><p>Deux rangées, le résumé et un badge de profil près de l’heure. La couleur Or reste le choix initial.</p></figcaption></figure><figure class="wide"><a href="apercus/cinema.png"><img src="apercus/cinema.png" width="1280" height="720" alt="Mode cinéma" ></a><figcaption><h3>Mode cinéma</h3><p>Une rangée et une image plus grande. Cet aperçu utilise le thème Glacier.</p></figcaption></figure></div><br>
+<div class="gallery"><figure class="classic"><a href="apercus/profils-rapides.png"><img src="apercus/profils-rapides.png" width="1280" height="720" alt="Qui regarde ?" ></a><figcaption><h3>Qui regarde ?</h3><p>Retour puis Haut depuis l’accueil. Les flèches changent la sélection, OK confirme et Retour annule.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/theme-rose.png"><img src="apercus/theme-rose.png" width="1280" height="720" alt="Quatre couleurs" ></a><figcaption><h3>Quatre couleurs</h3><p>Or, Glacier, Menthe ou Rose. Les réglages de couleur et de cinéma sont propres à chaque profil.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/masquer.png"><img src="apercus/masquer.png" width="1280" height="720" alt="Masquer une reprise" ></a><figcaption><h3>Masquer une reprise</h3><p>Maintiens OK sur le titre, puis choisis Masquer. L’historique de la plateforme reste intact.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/reprises-masquees.png"><img src="apercus/reprises-masquees.png" width="1280" height="720" alt="Reprises masquées" ></a><figcaption><h3>Reprises masquées</h3><p>Réaffiche une reprise ou toutes les reprises du profil depuis les réglages.</p></figcaption></figure></div></section>
+<section id="s1"><h2><span>02</span>Médiathèque</h2>
+
+<div class="gallery"><figure class="classic"><a href="apercus/fiche-23.png"><img src="apercus/fiche-23.png" width="1280" height="720" alt="Lecture et fiche" loading="lazy"></a><figcaption><h3>Lecture et fiche</h3><p>Lecture ouvre le lien de la plateforme. OK conserve la fiche. Une source perdue pendant une actualisation impose un nouveau choix.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/liste-editions.png"><img src="apercus/liste-editions.png" width="1280" height="720" alt="À identifier" loading="lazy"></a><figcaption><h3>À identifier</h3><p>Choisis l’année de la bonne édition et confirme. Les autres profils conservent leur liste.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/animes-en-cours.png"><img src="apercus/animes-en-cours.png" width="1280" height="720" alt="Animes en cours" loading="lazy"></a><figcaption><h3>Animes en cours</h3><p>L’épisode 4 est en cours de lecture et le 5 est déjà disponible sur la rangée suivante.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/animes-suite.png"><img src="apercus/animes-suite.png" width="1280" height="720" alt="Derniers épisodes" loading="lazy"></a><figcaption><h3>Derniers épisodes</h3><p>La fiche s’ouvre sur le 5 quand il est sélectionné. Les numéros restent distincts même avec un lien commun.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/recherche-titre.png"><img src="apercus/recherche-titre.png" width="1280" height="720" alt="Recherche sans ponctuation" loading="lazy"></a><figcaption><h3>Recherche sans ponctuation</h3><p>PSYCHO PASS retrouve Psycho-Pass. La recherche expose aussi le nombre de résultats au lecteur d’écran.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/rangees.png"><img src="apercus/rangees.png" width="1280" height="720" alt="Ordre de l’accueil" loading="lazy"></a><figcaption><h3>Ordre de l’accueil</h3><p>Utilise gauche et droite pour déplacer une rangée et OK pour la masquer ou la réafficher.</p></figcaption></figure></div></section>
+<section id="s2"><h2><span>03</span>Épingles et HDMI</h2>
+
+<div class="gallery"><figure class="classic"><a href="apercus/epingles.png"><img src="apercus/epingles.png" width="1280" height="720" alt="Applications et console" loading="lazy"></a><figcaption><h3>Applications et console</h3><p>Les épingles gardent leur ordre par profil. Les raccourcis sont distincts des favoris.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/gerer-epingles.png"><img src="apercus/gerer-epingles.png" width="1280" height="720" alt="Gérer les épingles" loading="lazy"></a><figcaption><h3>Gérer les épingles</h3><p>Une console absente reste gérable grâce à son dernier nom connu.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/deplacer-epingle.png"><img src="apercus/deplacer-epingle.png" width="1280" height="720" alt="Déplacer la PS5" loading="lazy"></a><figcaption><h3>Déplacer la PS5</h3><p>Place la console en premier. OK enregistre la nouvelle position et Retour annule.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/reassocier-epingle.png"><img src="apercus/reassocier-epingle.png" width="1280" height="720" alt="Réassocier une entrée" loading="lazy"></a><figcaption><h3>Réassocier une entrée</h3><p>Si Android change l’identifiant, le choix du nouveau port demande une confirmation.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/entree-indisponible.png"><img src="apercus/entree-indisponible.png" width="1280" height="720" alt="Réessayer la détection" loading="lazy"></a><figcaption><h3>Réessayer la détection</h3><p>Une erreur simulée laisse la carte indisponible avec une action de nouvelle tentative.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/favoris.png"><img src="apercus/favoris.png" width="1280" height="720" alt="Applications favorites" loading="lazy"></a><figcaption><h3>Applications favorites</h3><p>Le déplacement des favoris dispose de ses propres commandes. Il ne modifie pas les épingles.</p></figcaption></figure></div></section>
+<section id="s3"><h2><span>04</span>Réglages et sauvegarde</h2>
+
+<div class="gallery"><figure class="classic"><a href="apercus/diagnostic.png"><img src="apercus/diagnostic.png" width="1280" height="720" alt="Service du bouton Home" loading="lazy"></a><figcaption><h3>Service du bouton Home</h3><p>Le statut du service et l’option de réveil sont séparés. « À vérifier » vient du simulateur PC, sans accès au service de la BRAVIA.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/sauvegarde.png"><img src="apercus/sauvegarde.png" width="1280" height="720" alt="Sauvegarde et restauration" loading="lazy"></a><figcaption><h3>Sauvegarde et restauration</h3><p>Ce réglage ouvre le dialogue Android. Les quatre profils partagent une copie locale. L’export facultatif reste non chiffré.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/reglages.png"><img src="apercus/reglages.png" width="1280" height="720" alt="Réglages" loading="lazy"></a><figcaption><h3>Réglages</h3><p>Une barre indique la position dans les seize options. Le panneau de droite précise l’effet de chaque action.</p></figcaption></figure>
+<figure class="wide"><a href="apercus/profils.png"><img src="apercus/profils.png" width="1280" height="720" alt="Profils locaux" loading="lazy"></a><figcaption><h3>Profils locaux</h3><p>Les réglages classiques restent disponibles pour sélectionner ou renommer un profil personnel.</p></figcaption></figure></div></section>
+<footer><small>SIMULATION JAVA2D</small><p>Les plateformes décident de la lecture effective. Les entrées HDMI, les dialogues Android et la voix de TalkBack restent à vérifier sur appareil.</p><a href="#haut">Haut de page</a></footer>
+</main></body></html>
