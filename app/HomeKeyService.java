@@ -1,0 +1,75 @@
+package local.kame.cinema;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.*;
+import android.os.*;
+import android.view.accessibility.AccessibilityEvent;
+
+public final class HomeKeyService extends AccessibilityService {
+  private static final String GOOGLE = "com.google.android.apps.tv.launcherx";
+
+  static final String WAKE = "homeOnWake";
+  private final Handler main = new Handler(Looper.getMainLooper());
+  private boolean listening;
+
+  private boolean enabled() {
+    return getSharedPreferences("kame", MODE_PRIVATE).getBoolean(WAKE, false);
+  }
+
+  private final Runnable wake =
+      () -> {
+        if (enabled() && getSystemService(PowerManager.class).isInteractive()) openHome();
+      };
+  private final BroadcastReceiver display =
+      new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+          main.removeCallbacks(wake);
+          if (Intent.ACTION_SCREEN_ON.equals(intent.getAction()) && enabled())
+            main.postDelayed(wake, 650);
+        }
+      };
+
+  @Override
+  protected void onServiceConnected() {
+    super.onServiceConnected();
+    if (listening) return;
+    IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+    filter.addAction(Intent.ACTION_SCREEN_OFF);
+    if (Build.VERSION.SDK_INT >= 33)
+      registerReceiver(display, filter, Context.RECEIVER_NOT_EXPORTED);
+    else registerReceiver(display, filter);
+    listening = true;
+  }
+
+  @Override
+  public void onDestroy() {
+    main.removeCallbacks(wake);
+    if (listening) unregisterReceiver(display);
+    super.onDestroy();
+  }
+
+  @Override
+  public void onAccessibilityEvent(AccessibilityEvent event) {
+    if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        || !GOOGLE.equals(String.valueOf(event.getPackageName()))
+        || !(GOOGLE + ".home.HomeActivity").equals(String.valueOf(event.getClassName()))) return;
+    main.removeCallbacks(wake);
+    openHome();
+  }
+
+  private void openHome() {
+    try {
+      startActivity(
+          new Intent(this, Home.class)
+              .setAction(Intent.ACTION_MAIN)
+              .addCategory(Intent.CATEGORY_HOME)
+              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+    } catch (RuntimeException unavailable) {
+      // Keep Google TV usable while the activity is unavailable.
+    }
+  }
+
+  @Override
+  public void onInterrupt() {}
+}

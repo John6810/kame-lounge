@@ -6,6 +6,7 @@
 
 | Version | Code Android | Évolution | Installation |
 | --- | ---: | --- | --- |
+| [2.1](https://github.com/John6810/kame-lounge/releases/tag/v2.1) | 21 | Navigation à la télécommande, service du bouton Home et retour au réveil. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.1/KAME-V2.1.apk) |
 | [2.0](https://github.com/John6810/kame-lounge/releases/tag/v2.0) | 20 | Accueil Android TV, fiches, reprises, favoris et recherche. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.0/KAME-V2.apk) |
 
 ## Compiler sur PC
@@ -27,3 +28,5 @@ Les APK des [publications GitHub](https://github.com/John6810/kame-lounge/releas
 ## À propos des sources
 
 L’historique public a été reconstitué par version. Le code Java, les manifestes et les ressources des applications sont conservés. Les scripts de compilation sont adaptés à un environnement sans clé de publication. Les visuels de l’interface sont issus du simulateur PC, avec des données fictives.
+
+Dans `app/`, lancer `./test.ps1` pour exécuter les 2 suites de tests PC avec des données fictives.

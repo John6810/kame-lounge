@@ -12,7 +12,6 @@ import android.media.tv.*;
 import android.net.Uri;
 import android.os.*;
 import android.speech.RecognizerIntent;
-import android.util.LruCache;
 import android.view.*;
 import android.widget.Toast;
 import java.io.*;
@@ -44,24 +43,17 @@ public class Home extends Activity {
     return String.format(Locale.FRANCE, "%d:%02d", ms / 60000, ms / 1000 % 60);
   }
 
-  static class Item {
+  static class Item extends Catalog.Source {
     String quarter = "",
         synopsis = "",
         title = "",
-        pkg = "",
         art = "",
-        link = "",
         desc = "",
         genre = "",
-        year = "",
-        season = "",
-        ep = "",
         rate = "",
         extra = "",
-        key = "",
         id = "";
-    int type = -1, kind = -1, state = -1;
-    long pos, len, date;
+    int state = -1;
     boolean app, input;
     List<Item> sources = new ArrayList<>();
 
@@ -83,24 +75,30 @@ public class Home extends Activity {
       return type == 0 ? "Film" : type == 1 ? "Série" : type == 3 ? "Épisode" : "";
     }
 
+    String cachedMeta, cachedSub;
+
     String meta() {
-      return join(
-          year,
-          season.isEmpty() ? "" : "Saison " + season,
-          ep.isEmpty() ? label() : "Épisode " + ep,
-          len > 0 ? (pos > 0 ? time(pos) + " / " + time(len) : len / 60000 + " min") : "",
-          rate,
-          genre);
+      if (cachedMeta != null) return cachedMeta;
+      return cachedMeta =
+          join(
+              year,
+              season.isEmpty() ? "" : "Saison " + season,
+              ep.isEmpty() ? label() : "Épisode " + ep,
+              len > 0 ? (pos > 0 ? time(pos) + " / " + time(len) : len / 60000 + " min") : "",
+              rate,
+              genre);
     }
 
     String sub() {
-      return kind == 2
-          ? "Nouvel épisode"
-          : kind == 1
-              ? "À suivre"
-              : pos > 0
-                  ? join(ep.isEmpty() ? "" : "Ép. " + ep, time(pos) + " / " + time(len))
-                  : join(label(), year);
+      if (cachedSub != null) return cachedSub;
+      return cachedSub =
+          kind == 2
+              ? "Nouvel épisode"
+              : kind == 1
+                  ? "À suivre"
+                  : pos > 0
+                      ? join(ep.isEmpty() ? "" : "Ép. " + ep, time(pos) + " / " + time(len))
+                      : join(label(), year);
     }
   }
 
@@ -131,7 +129,7 @@ public class Home extends Activity {
     return d.substring(0, 4) + "Q" + ((Integer.parseInt(d.substring(5, 7)) - 1) / 3);
   }
 
-  void read(Map<String, Item> map, boolean watch) {
+  void read(List<Item> records, boolean watch) {
     try (Cursor c =
         getContentResolver()
             .query(
@@ -175,30 +173,8 @@ public class Home extends Activity {
         if (!flags.matches("(?i).*(HDR|DOLBY|2160|1080|720).*")) flags = "";
         long h = num(c, "video_height", 0);
         m.extra = join(col(c, "audio_language"), h > 0 ? h + "p" : flags);
-        m.key = norm(m.title);
-        Item p = map.get(m.key);
-        if (p != null
-            && ((m.type == 0) != (p.type == 0) && p.type >= 0 && m.type >= 0
-                || m.type == 0
-                    && p.type == 0
-                    && !m.year.isEmpty()
-                    && !p.year.isEmpty()
-                    && !p.year.equals(m.year))) {
-          m.key += "|" + m.type + "|" + m.year;
-          p = map.get(m.key);
-        }
-        if (p == null) {
-          map.put(m.key, m);
-          m.sources.add(m);
-        } else {
-          if (p.sources.stream().noneMatch(q -> q.link.equals(m.link))) p.sources.add(m);
-          p.desc = m.pkg.equals(J) ? first(m.desc, p.desc) : first(p.desc, m.desc);
-          p.genre = first(p.genre, m.genre);
-          p.art = first(p.art, m.art);
-          p.year = first(p.year, m.year);
-          p.extra = first(p.extra, m.extra);
-          p.rate = first(p.rate, m.rate);
-        }
+        m.normalized = norm(m.title);
+        records.add(m);
       }
     } catch (Exception e) {
       blocked = true;
@@ -232,10 +208,23 @@ public class Home extends Activity {
 
   void load() {
     blocked = false;
-    Map<String, Item> map = new LinkedHashMap<>();
-    read(map, true);
-    read(map, false);
-    List<Item> catalog = new ArrayList<>(map.values());
+    List<Item> records = new ArrayList<>();
+    read(records, true);
+    read(records, false);
+    List<Item> catalog = new ArrayList<>();
+    for (List<Item> sources : Catalog.groups(records)) {
+      Item p = sources.get(0);
+      p.sources = sources;
+      for (Item m : sources) {
+        p.desc = m.pkg.equals(J) ? first(m.desc, p.desc) : first(p.desc, m.desc);
+        if (m.type == 1 || m.type == 0) p.year = first(p.year, m.year);
+        p.genre = first(p.genre, m.genre);
+        p.art = first(p.art, m.art);
+        p.extra = first(p.extra, m.extra);
+        p.rate = first(p.rate, m.rate);
+      }
+      catalog.add(p);
+    }
     catalog.sort((a, b) -> Long.compare(b.date, a.date));
     PackageManager pm = getPackageManager();
     List<Item> ap = new ArrayList<>(), in = new ArrayList<>();
@@ -281,130 +270,33 @@ public class Home extends Activity {
         });
   }
 
-  ExecutorService data = Executors.newSingleThreadExecutor(),
-      pool = Executors.newFixedThreadPool(3);
-  LruCache<String, Bitmap> images =
-      new LruCache<String, Bitmap>(24 * 1024 * 1024) {
-        protected int sizeOf(String k, Bitmap b) {
-          return b.getAllocationByteCount();
-        }
-      };
-  Set<String> pending = new HashSet<>();
-
-  Bitmap fetch(Item m) throws Exception {
-    if (m.app) {
-      PackageManager pm = getPackageManager();
-      Drawable d = pm.getApplicationBanner(m.pkg);
-      if (d == null) d = pm.getApplicationIcon(m.pkg);
-      Bitmap b =
-          Bitmap.createBitmap(
-              d.getIntrinsicWidth() > d.getIntrinsicHeight() ? 320 : 180,
-              180,
-              Bitmap.Config.ARGB_8888);
-      d.setBounds(0, 0, b.getWidth(), 180);
-      d.draw(new Canvas(b));
-      return b;
-    }
-    Uri u = Uri.parse(m.art);
-    String host = u.getHost();
-    if (host == null || u.getUserInfo() != null) return null;
-    boolean jf =
-        m.pkg.equals(J)
-            && "content".equals(u.getScheme())
-            && "org.jellyfin.androidtv.integration.provider.ImageProvider".equals(u.getAuthority());
-    if (!jf
-        && !("https".equals(u.getScheme())
-            && (m.pkg.equals(C) && host.matches("(.+\\.)?crunchyroll(cdn)?\\.com")
-                || m.pkg.equals(A) && host.matches("(.+\\.)?animationdigitalnetwork\\.com"))))
-      return null;
-    File f =
-        new File(
-            getCacheDir(),
-            android.util.Base64.encodeToString(
-                java.security.MessageDigest.getInstance("SHA-256").digest(m.art.getBytes("UTF-8")),
-                11));
-    if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 86400000L) {
-      HttpURLConnection conn = null;
-      File tmp = File.createTempFile("img", ".part", getCacheDir());
-      try {
-        if (!jf) {
-          conn = (HttpURLConnection) new URL(m.art).openConnection();
-          conn.setConnectTimeout(4000);
-          conn.setReadTimeout(4500);
-          conn.setInstanceFollowRedirects(false);
-          if (conn.getResponseCode() != 200) return null;
-        }
-        try (InputStream is = jf ? getContentResolver().openInputStream(u) : conn.getInputStream();
-            FileOutputStream os = new FileOutputStream(tmp)) {
-          byte[] buf = new byte[16384];
-          int n, total = 0;
-          while ((n = is.read(buf)) != -1) {
-            if ((total += n) > 4194304) return null;
-            os.write(buf, 0, n);
-          }
-        }
-        tmp.renameTo(f);
-      } finally {
-        tmp.delete();
-        if (conn != null) conn.disconnect();
-      }
-    }
-    BitmapFactory.Options o = new BitmapFactory.Options();
-    o.inJustDecodeBounds = true;
-    BitmapFactory.decodeFile(f.getPath(), o);
-    o.inJustDecodeBounds = false;
-    o.inSampleSize = 1;
-    while (Math.max(o.outWidth, o.outHeight) / o.inSampleSize > 1200) o.inSampleSize *= 2;
-    Bitmap b = BitmapFactory.decodeFile(f.getPath(), o);
-    if (b == null) f.delete();
-    return b;
-  }
+  ExecutorService data = Executors.newSingleThreadExecutor();
+  final Artwork pool = new Artwork(this);
+  final Artwork images = pool;
 
   void warm(Item m) {
-    if (m == null || m.art.isEmpty() || images.get(m.art) != null || !pending.add(m.art)) return;
-    pool.execute(
-        () -> {
-          Bitmap b = null;
-          try {
-            b = fetch(m);
-          } catch (Exception ignored) {
-          }
-          if (b != null) images.put(m.art, b);
-          runOnUiThread(
-              () -> {
-                pending.remove(m.art);
-                screen.invalidate();
-              });
-        });
+    images.warm(m);
   }
 
   void preload() {
     List<Item> queue = new ArrayList<>();
     for (int t = 0; t < 2; t++) {
       int count = 0;
-      for (Item m : library) if (tagged(m, t) && count++ < 9) queue.add(m);
+      for (Item m : library) {
+        if (!tagged(m, t)) continue;
+        queue.add(m);
+        if (++count == 6) break;
+      }
     }
-    for (int i = 0; i < Math.min(10, library.size()); i++) queue.add(library.get(i));
-    for (int j = 0; j < queue.size(); j++) {
-      Item a = queue.get(j);
-      screen.postDelayed(
-          () -> {
-            if (!isDestroyed() && !isFinishing()) warm(a);
-          },
-          800 + j * 200);
-    }
+    queue.addAll(library.subList(0, Math.min(8, library.size())));
+    images.preload(queue);
   }
 
   void trimCache() {
-    File[] files = getCacheDir().listFiles();
-    if (files == null) return;
-    Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
-    long size = 0;
-    for (File f : files)
-      if ((size += f.length()) > 67108864 && !f.getName().endsWith(".part")) f.delete();
+    images.trimCache();
   }
 
-  static class Row {
+  class Row {
     String title;
     List<Item> list;
     int index;
@@ -417,7 +309,9 @@ public class Home extends Activity {
     }
 
     int count() {
-      return tall ? 7 : list.get(0).app || list.get(0).input ? 5 : 4;
+      return tall
+          ? (prefs.getBoolean("roomy", false) ? 5 : 7)
+          : list.get(0).app || list.get(0).input ? 5 : 4;
     }
 
     int start() {
@@ -490,11 +384,29 @@ public class Home extends Activity {
   void rebuild() {
     rows.clear();
     row = 0;
+    if (!loading && !blocked && !library.isEmpty() && !prefs.getBoolean("catalog21", false)) {
+      List<Item> sources = new ArrayList<>();
+      for (Item item : library) sources.addAll(item.sources);
+      prefs
+          .edit()
+          .putStringSet("list", Catalog.migrate(saved(), sources))
+          .putBoolean("catalog21", true)
+          .apply();
+    }
     Set<String> keys = saved();
     switch (page) {
       case 0:
         shelf("Reprendre", i -> i.kind == 0, false);
-        shelf("À suivre et nouveaux épisodes", i -> i.kind > 0, false);
+        List<Item> upcoming = new ArrayList<>();
+        for (Item group : library)
+          for (Item src : group.sources)
+            if (src.kind > 0) {
+              src.sources = group.sources;
+              upcoming.add(src);
+              break;
+            }
+        upcoming.sort((a, b) -> Long.compare(b.date, a.date));
+        add("À suivre et nouveaux épisodes", upcoming, false);
         add("Pour toi", recommended(), true);
         shelf("Ma liste", i -> keys.contains(i.key), true);
         shelf("Toute la bibliothèque", i -> true, true);
@@ -544,7 +456,13 @@ public class Home extends Activity {
       case 5:
         add("Favoris", ordered("fav"), false);
         add("Ouvertes récemment", ordered("recent"), false);
-        add("Toutes les applications", apps, false);
+        for (int i = 0; i < apps.size(); i += 5)
+          add(
+              i == 0
+                  ? "Toutes les applications"
+                  : "Applications   ·   " + (i + 1) + " – " + Math.min(i + 5, apps.size()),
+              apps.subList(i, Math.min(i + 5, apps.size())),
+              false);
         break;
       case 6:
         add("Sources TV", inputs, false);
@@ -581,53 +499,85 @@ public class Home extends Activity {
 
   void refresh() {
     changed = SystemClock.uptimeMillis();
-    warm(item());
+    Item selected = item();
+    Item active = preferred(selected);
+    if (detail && selected != null && source >= 0 && source < selected.sources.size())
+      active = selected.sources.get(source);
+    images.begin(active);
+    if (page != 7 || detail) warm(selected);
     for (int j = row; j < Math.min(rows.size(), row + 2); j++) {
       Row r = rows.get(j);
-      for (int k = r.start(); k < Math.min(r.list.size(), r.start() + r.count() + 2); k++)
+      int start = r.start();
+      for (int k = start; k < Math.min(r.list.size(), start + r.count()); k++)
         warm(preferred(r.list.get(k)));
     }
+    images.display();
     screen.invalidate();
   }
 
-  void restoreRows() {
-    Row previous = current();
-    Item selected = item();
-    int oldRow = row;
-    rebuild();
-    if (previous == null || rows.isEmpty()) {
-      detail = expanded = moving = false;
-      return;
+  final Navigation navigation = new Navigation();
+
+  String identity(Item i) {
+    return i == null ? "" : i.app ? "app:" + i.pkg : i.input ? "input:" + i.id : "media:" + i.key;
+  }
+
+  boolean canMove() {
+    return item() != null && item().app && Navigation.movable(current().title);
+  }
+
+  void remember() {
+    if (rows.isEmpty()) return;
+    Navigation.Page pos = navigation.page(page);
+    pos.row = new Navigation.Position(row, current().title);
+    pos.cards.clear();
+    for (Row r : rows)
+      pos.cards.put(r.title, new Navigation.Position(r.index, identity(r.list.get(r.index))));
+  }
+
+  void restorePositions() {
+    Navigation.Page pos = navigation.page(page);
+    if (pos.row == null || rows.isEmpty()) return;
+    row = pos.row.resolve(rows.size(), i -> rows.get(i).title);
+    for (Row r : rows) {
+      Navigation.Position card = pos.cards.get(r.title);
+      if (card != null) r.index = card.resolve(r.list.size(), i -> identity(r.list.get(i)));
     }
-    row = limit(oldRow, rows.size());
-    for (int i = 0; i < rows.size(); i++) if (rows.get(i).title.equals(previous.title)) row = i;
-    Row r = current();
-    r.index = limit(previous.index, r.list.size());
-    for (int i = 0; i < r.list.size(); i++) {
-      Item a = r.list.get(i);
-      if (selected.app
-          ? a.pkg.equals(selected.pkg)
-          : selected.input ? a.id.equals(selected.id) : a.key.equals(selected.key)) {
-        r.index = i;
-        break;
-      }
-    }
-    if (detail && (item().app || item().input || !selected.key.equals(item().key))) {
-      detail = expanded = false;
-    }
-    if (detail) source = limit(source, item().sources.size());
-    if (zone == 3)
-      action =
-          limit(action, item().input ? 1 : item().app && current().title.equals("Favoris") ? 3 : 2);
     refresh();
   }
 
+  void restoreRows() {
+    String selected = identity(item());
+    String previousLink = detail && item() != null ? item().sources.get(source).link : null;
+    remember();
+    rebuild();
+    restorePositions();
+    if (item() == null || !selected.equals(identity(item()))) {
+      detail = expanded = moving = false;
+      if (zone == 3) zone = 0;
+      return;
+    }
+    moving = moving && canMove();
+    if (detail) {
+      source = limit(source, item().sources.size());
+      for (int k = 0; k < item().sources.size(); k++)
+        if (item().sources.get(k).link.equals(previousLink)) {
+          source = k;
+          break;
+        }
+      refresh();
+      detailAction = limit(detailAction, item().desc.isEmpty() ? 2 : 3);
+    }
+    if (zone == 3) action = limit(action, Navigation.actions(item().input, canMove()));
+  }
+
   void go(int n) {
+    remember();
     page = menu = n;
     zone = n == 7 ? 2 : 0;
     action = ky = kx = 0;
-    moving = false;
+    detail = expanded = moving = false;
     rebuild();
+    restorePositions();
   }
 
   void toast(String s) {
@@ -711,6 +661,8 @@ public class Home extends Activity {
     if (moving) moving = false;
     else if (expanded) expanded = false;
     else if (detail) detail = false;
+    else if (zone == 3) zone = 0;
+    else if (page == 7 && zone == 0) zone = 2;
     else if (zone != 1) {
       zone = 1;
       menu = page;
@@ -719,13 +671,22 @@ public class Home extends Activity {
   }
 
   int limit(int x, int n) {
-    return Math.max(0, Math.min(x, n - 1));
+    return Navigation.limit(x, n);
   }
 
-  boolean press(int k) {
+  void showActions() {
+    zone = 3;
+    action = 1;
+  }
+
+  boolean confirm(int k) {
+    return k == KEYCODE_DPAD_CENTER || k == KEYCODE_ENTER || k == KEYCODE_NUMPAD_ENTER;
+  }
+
+  boolean press(int k, int repeat) {
     int dx = k == KEYCODE_DPAD_LEFT ? -1 : k == KEYCODE_DPAD_RIGHT ? 1 : 0,
         dy = k == KEYCODE_DPAD_UP ? -1 : k == KEYCODE_DPAD_DOWN ? 1 : 0;
-    boolean ok = k == KEYCODE_DPAD_CENTER || k == KEYCODE_ENTER || k == KEYCODE_NUMPAD_ENTER;
+    boolean ok = confirm(k);
     Item m = item();
     Row r = current();
     if (k == KEYCODE_BACK) {
@@ -737,8 +698,9 @@ public class Home extends Activity {
       go(7);
       return true;
     }
-    if (k == KEYCODE_MENU && m != null && !m.app && !m.input && zone == 0) {
-      toggle(m);
+    if (k == KEYCODE_MENU && m != null && !m.input && zone == 0 && !moving && !expanded) {
+      if (m.app) showActions();
+      else toggle(m);
       return true;
     }
     if (!ok && dx == 0 && dy == 0) return false;
@@ -770,16 +732,17 @@ public class Home extends Activity {
     }
     if (page == 8) {
       if (dx < 0) zone = 1;
-      action = limit(action + dy, 3);
+      action = limit(action + dy, 6);
       if (ok) {
-        if (action == 2) {
+        if (action == 5) {
           try {
             startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
           } catch (Exception ignored) {
           }
         } else {
-          String key = action == 0 ? "large" : "motion";
-          prefs.edit().putBoolean(key, !prefs.getBoolean(key, true)).apply();
+          String key =
+              new String[] {"large", "motion", "compact", "roomy", HomeKeyService.WAKE}[action];
+          prefs.edit().putBoolean(key, !prefs.getBoolean(key, action < 3)).apply();
         }
       }
       return true;
@@ -817,6 +780,7 @@ public class Home extends Activity {
         return true;
       }
       int target = limit(r.index + dx, r.list.size());
+      if (target == r.index) return true;
       Collections.swap(r.list, r.index, target);
       r.index = target;
       List<String> ord = new ArrayList<>();
@@ -827,31 +791,30 @@ public class Home extends Activity {
     if (zone == 3) {
       if (dy > 0) zone = 0;
       else if (dx < 0 && action == 0) zone = 1;
-      else
-        action = limit(action + dx, m.app ? (r.title.equals("Favoris") ? 3 : 2) : m.input ? 1 : 2);
+      else action = limit(action + dx, Navigation.actions(m.input, canMove()));
       if (ok) {
+        zone = 0;
         if (action == 0) open(m);
-        else if (!m.app) toggle(m);
-        else if (action == 1) {
+        else if (action == 1 && m.app) {
           List<String> f = order("fav");
-          if (!f.remove(m.pkg)) f.add(m.pkg);
+          boolean added = !f.remove(m.pkg);
+          if (added) f.add(m.pkg);
           prefs.edit().putString("fav", String.join(",", f)).apply();
-          zone = 0;
-          rebuild();
-        } else if (r.title.equals("Favoris")) {
-          moving = true;
-          zone = 0;
-        } else toast("Choisis une application dans Favoris");
+          toast(added ? "Ajouté aux favoris" : "Retiré des favoris");
+          restoreRows();
+        } else if (action == 1 && !m.input) toggle(m);
+        else if (action == 2 && canMove()) moving = true;
       }
       return true;
     }
+    if (repeat > 0 && (dx < 0 && r.index == 0 || dy < 0 && row == 0)) return true;
     if (dx < 0 && r.index == 0) zone = 1;
     else if (dy < 0 && row == 0) {
       zone = page == 7 ? 2 : 3;
       action = 0;
     } else if (ok) open(m);
     else {
-      r.index = limit(r.index + dx, r.list.size());
+      r.index = limit(r.index + dx * Navigation.stride(repeat), r.list.size());
       row = limit(row + dy, rows.size());
     }
     return true;
@@ -873,15 +836,59 @@ public class Home extends Activity {
       detail = true;
       detailAction = 0;
       source = Math.max(0, i.sources.indexOf(preferred(i)));
-      for (Item s : i.sources) warm(s);
     }
+  }
+
+  final Navigation.Hold hold = new Navigation.Hold();
+
+  String focusedCard() {
+    if (zone != 0 || detail || moving || page == 7 || item() == null || item().input) return "";
+    return page + "/" + current().title + "/" + identity(item());
+  }
+
+  final Runnable longOk =
+      () -> {
+        if (hasWindowFocus() && hold.show(focusedCard())) {
+          showActions();
+          refresh();
+        }
+      };
+
+  void cancelHold() {
+    screen.removeCallbacks(longOk);
+    hold.cancel();
+  }
+
+  public void onWindowFocusChanged(boolean focused) {
+    super.onWindowFocusChanged(focused);
+    if (!focused && screen != null) cancelHold();
   }
 
   public boolean dispatchKeyEvent(KeyEvent e) {
     int k = e.getKeyCode();
-    if (e.getAction() == 0) {
-      if (e.getRepeatCount() > 0 && (k < 19 || k > 22)) return super.dispatchKeyEvent(e);
-      if (press(k)) {
+    int repeat = e.getRepeatCount();
+    if (e.getAction() == KeyEvent.ACTION_UP && hold.active(k)) {
+      screen.removeCallbacks(longOk);
+      if (e.isCanceled()) hold.cancel();
+      else {
+        if (e.getEventTime() - e.getDownTime() >= ViewConfiguration.getLongPressTimeout())
+          longOk.run();
+        if (hold.release(k, focusedCard()) && press(k, 0)) refresh();
+      }
+      return true;
+    }
+    if (e.getAction() == KeyEvent.ACTION_DOWN) {
+      if (repeat == 0) {
+        cancelHold();
+        if (confirm(k) && !focusedCard().isEmpty()) {
+          hold.start(k, focusedCard());
+          screen.postDelayed(longOk, ViewConfiguration.getLongPressTimeout());
+          return true;
+        }
+      } else if (confirm(k) || k == KEYCODE_BACK || k == KEYCODE_MENU || k == KEYCODE_SEARCH)
+        return true;
+      else if (k < KEYCODE_DPAD_UP || k > KEYCODE_DPAD_RIGHT) return super.dispatchKeyEvent(e);
+      if (press(k, repeat)) {
         refresh();
         return true;
       }
@@ -894,6 +901,7 @@ public class Home extends Activity {
     prefs = getSharedPreferences("kame", 0);
     screen = new Screen();
     setContentView(screen);
+    data.execute(this::loadLogos);
     data.execute(this::trimCache);
   }
 
@@ -912,12 +920,70 @@ public class Home extends Activity {
   }
 
   protected void onDestroy() {
+    screen.access.release();
+    screen.removeCallbacks(screen.tick);
+    cancelHold();
     data.shutdownNow();
     pool.shutdownNow();
     super.onDestroy();
   }
 
+  final Map<String, Bitmap> logos = new ConcurrentHashMap<>();
+
+  void loadLogos() {
+    for (String pkg : new String[] {C, J, A})
+      try {
+        Drawable icon = getPackageManager().getApplicationIcon(pkg);
+        Bitmap bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+        icon.setBounds(0, 0, 64, 64);
+        icon.draw(new Canvas(bitmap));
+        logos.put(pkg, bitmap);
+      } catch (Exception ignored) {
+      }
+  }
+
   class Screen extends View {
+    final TvAccess access = new TvAccess(this);
+
+    public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() {
+      return access;
+    }
+
+    void activate() {
+      press(KEYCODE_DPAD_CENTER, 0);
+      refresh();
+    }
+
+    int left;
+    boolean compact, large;
+    final String[] symbols = {"⌂", "★", "▶", "▤", "♡", "▦", "↗", "⌕", "⚙"};
+    final Map<String, List<String>> texts = new LinkedHashMap<>();
+    final RectF target = new RectF();
+    final Path clip = new Path();
+    final Map<Long, LinearGradient> shades = new HashMap<>();
+
+    Bitmap oldHero, lastHero;
+    long transition, minute = -1;
+    String clock = "";
+    int alpha = 255;
+
+    void overlay(Bitmap next) {
+      long now = SystemClock.uptimeMillis();
+      if (next != lastHero && next != null) {
+        oldHero = lastHero;
+        lastHero = next;
+        transition = now;
+      }
+      boolean fade = prefs.getBoolean("motion", true) && oldHero != null && now - transition < 145;
+      if (fade && next != null) {
+        art(oldHero, 600, 0, 680, 380, false);
+        alpha = (int) ((now - transition) * 255 / 145);
+        postInvalidateOnAnimation();
+      } else if (!fade) oldHero = null;
+      art(next, 600, 0, 680, 380, false);
+      alpha = 255;
+    }
+
     Paint p = new Paint(7);
     Canvas c;
     int bg = 0xff090f1c,
@@ -942,9 +1008,20 @@ public class Home extends Activity {
     }
 
     void fade(float x, float y, float w, float h, int a, int b, boolean vert) {
-      p.setShader(
-          new LinearGradient(
-              x, y, vert ? x : x + w, vert ? y + h : y, a, b, Shader.TileMode.CLAMP));
+      long id =
+          ((((((long) a * 31 + b) * 1531 + (int) x) * 1531 + (int) y) * 1531 + (int) w) * 1531
+                      + (int) h)
+                  * 2
+              + (vert ? 1 : 0);
+      LinearGradient shader = shades.get(id);
+      if (shader == null) {
+        shader =
+            new LinearGradient(
+                x, y, vert ? x : x + w, vert ? y + h : y, a, b, Shader.TileMode.CLAMP);
+        if (shades.size() > 240) shades.clear();
+        shades.put(id, shader);
+      }
+      p.setShader(shader);
       box(x, y, w, h, 0, white);
       p.setShader(null);
     }
@@ -953,13 +1030,15 @@ public class Home extends Activity {
       if (text.isEmpty() || width <= 0) return;
       p.setColor(color);
       p.setTypeface(size >= 19 || color == gold ? bold : normal);
-      p.setTextSize(size < 20 && !prefs.getBoolean("large", true) ? size * .89f : size);
+      p.setTextSize(size < 20 && !large ? size * .89f : size);
       int n = p.breakText(text, true, width, null);
       if (n < text.length()) text = text.substring(0, Math.max(0, n - 2)) + "…";
       c.drawText(text, x, y, p);
     }
 
     List<String> wrap(String s, int width, int size) {
+      String cacheKey = width + "|" + size + "|" + s;
+      if (texts.containsKey(cacheKey)) return texts.get(cacheKey);
       p.setTextSize(size);
       p.setTypeface(normal);
       List<String> l = new ArrayList<>();
@@ -971,6 +1050,8 @@ public class Home extends Activity {
         l.add(s.substring(0, n));
         s = s.substring(n).trim();
       }
+      if (texts.size() > 80) texts.clear();
+      texts.put(cacheKey, l);
       return l;
     }
 
@@ -989,6 +1070,69 @@ public class Home extends Activity {
     }
 
     void pill(String s, int x, int y, int w, boolean on) {
+      if (access.active && (detail ? y >= 448 : page == 8 || y < 448)) {
+        if (detail) {
+          int a = (y - 448) / 53;
+          access.add(
+              500 + a,
+              s,
+              x,
+              y,
+              w,
+              42,
+              on,
+              () -> {
+                detailAction = a;
+                activate();
+              });
+        } else if (page == 7) {
+          int j = (y - 77) / 49, i = (x - 211) / (j == 4 ? 205 : 114);
+          access.add(
+              200 + j * 10 + i,
+              s,
+              x,
+              y,
+              w,
+              42,
+              on,
+              () -> {
+                zone = 2;
+                ky = j;
+                kx = i;
+                activate();
+              });
+        } else if (page == 8) {
+          int a = (y - 160) / 66;
+          access.add(
+              300 + a,
+              s,
+              x,
+              y,
+              w,
+              42,
+              on,
+              () -> {
+                zone = 0;
+                action = a;
+                activate();
+              });
+        } else {
+          int a = x == 212 ? 0 : x == 398 ? 1 : 2;
+          access.add(
+              100 + a,
+              s,
+              x - left,
+              y,
+              w,
+              42,
+              on,
+              () -> {
+                zone = 3;
+                action = a;
+                activate();
+              });
+        }
+      }
       box(x, y, w, 42, 12, on ? gold : 0xdf233148);
       txt(s, x + 15, y + 28, 18, on ? ink : white, w - 24);
     }
@@ -1003,7 +1147,10 @@ public class Home extends Activity {
       c.save();
       c.clipRect(x, y, x + w, y + h);
       p.setColor(white);
-      c.drawBitmap(b, null, new RectF(left, top, left + ww, top + hh), p);
+      target.set(left, top, left + ww, top + hh);
+      p.setAlpha(alpha);
+      c.drawBitmap(b, null, target, p);
+      p.setAlpha(255);
       c.restore();
     }
 
@@ -1050,7 +1197,8 @@ public class Home extends Activity {
         c.scale(zoom, zoom, x + w / 2, y + h / 2);
         box(x - 4, y - 4, w + 8, h + 8, 15, gold);
       }
-      Path path = new Path();
+      Path path = clip;
+      path.rewind();
       path.addRoundRect(x, y, x + w, y + h, 11, 11, Path.Direction.CW);
       c.clipPath(path);
       box(x, y, w, h, 10, tint(m));
@@ -1060,14 +1208,22 @@ public class Home extends Activity {
       else if (m.app) art(b, x + 10, y + 9, w - 20, h - 52, true);
       else {
         if (b == null) {
-          txt(m.title.substring(0, 1), x + 18, y + h / 2 + 12, 38, muted, w - 22);
+          txt(
+              m.title.isEmpty() ? "" : m.title.substring(0, 1),
+              x + 18,
+              y + h / 2 + 12,
+              38,
+              muted,
+              w - 22);
           box(x + 12, y + 15, w * .34f, 3, 1, gold);
         } else art(b, x, y, w, h, false);
         fade(x, y + h - 110, w, 67, 0x0008101b, 0xed060b15, true);
         box(x, y + h - 43, w, 43, 0, 0xed060b15);
         int color = m.pkg.equals(C) ? 0xffff8c43 : m.pkg.equals(J) ? 0xffa4caff : 0xff81dfed;
         box(x + 9, y + 9, 31, 26, 8, 0xe7081222);
-        txt(m.pkg.equals(C) ? "C" : m.pkg.equals(J) ? "J" : "A", x + 18, y + 28, 17, color, 20);
+        Bitmap logo = logos.get(m.pkg);
+        if (logo != null) art(logo, x + 11, y + 9, 27, 26, true);
+        else txt(m.provider().substring(0, 1), x + 18, y + 28, 17, color, 20);
       }
       String sub = m.input ? m.extra : m.app ? "" : m.sub();
       txt(m.title, x + 11, y + h - (sub.isEmpty() ? 15 : 33), tall ? 17 : 19, white, w - 19);
@@ -1082,15 +1238,36 @@ public class Home extends Activity {
     void rail(int index, int y) {
       Row r = rows.get(index);
       int n = r.count(),
-          w = 1040 / (r.tall ? n : Math.min(n, Math.max(2, r.list.size()))) - 14,
+          w = (1040 + left) / (r.tall ? n : Math.min(n, Math.max(2, r.list.size()))) - 14,
           h = y > 480 ? 130 : r.tall ? 217 : 154;
-      txt(r.title, 211, y, 22, white, 850);
+      txt(r.title, 211 - left, y, 22, white, 850);
       txt((r.index + 1) + " / " + r.list.size(), 1162, y, 17, muted, 100);
       for (int j = 0; j < n && r.start() + j < r.list.size(); j++) {
         int i = r.start() + j;
+        int x = 212 - left + j * (w + 14);
+        if (access.active && !detail) {
+          Item m = preferred(r.list.get(i));
+          access.add(
+              10000 + index * 1000 + i,
+              join(r.title, m.title, m.app || m.input ? m.extra : m.provider(), m.sub()),
+              x,
+              y + 17,
+              w,
+              h,
+              index == row && zone == 0 && i == r.index,
+              () -> {
+                if (index < rows.size() && rows.get(index) == r) {
+                  row = index;
+                  zone = 0;
+                  r.index = i;
+                  open(item());
+                  refresh();
+                }
+              });
+        }
         card(
             preferred(r.list.get(i)),
-            212 + j * (w + 14),
+            x,
             y + 17,
             w,
             h,
@@ -1111,9 +1288,9 @@ public class Home extends Activity {
         return;
       }
       Bitmap b = images.get(m.art);
-      box(190, 0, 1090, 365, 0, tint(m));
+      box(190 - left, 0, 1090 + left, 365, 0, tint(m));
       if (!m.input && !m.app) {
-        art(b, 600, 0, 680, 380, false);
+        overlay(b);
         fade(600, 0, 215, 380, bg, 0x00090f1c, false);
       } else if (m.app) art(b, 825, 60, 350, 195, true);
       else {
@@ -1122,10 +1299,12 @@ public class Home extends Activity {
         symbol(m, 1000, 155);
         c.restore();
       }
-      fade(190, 0, 440, 380, bg, bg, false);
+      box(190 - left, 0, 440 + left, 380, 0, bg);
       fade(630, 0, 335, 380, bg, 0x00090f1c, false);
       if (!m.app && !m.input) fade(630, 0, 240, 380, 0xc5090f1c, 0x00090f1c, false);
-      fade(190, 179, 1090, 201, 0x00090f1c, bg, true);
+      fade(190 - left, 179, 1090 + left, 201, 0x00090f1c, bg, true);
+      c.save();
+      c.translate(-left, 0);
       txt(
           m.app
               ? "APPLICATIONS"
@@ -1144,7 +1323,7 @@ public class Home extends Activity {
           750);
       txt(m.title, 209, 105, m.title.length() > 29 ? 29 : 43, white, 688);
       txt(m.app ? "" : m.input ? m.extra : m.meta(), 212, 141, 19, white, 650);
-      String desc = m.app ? "Flèche haut pour gérer tes favoris" : m.input ? "" : m.desc;
+      String desc = m.app ? "Maintiens OK pour gérer tes favoris" : m.input ? "" : m.desc;
       if (blocked && page == 0 && library.isEmpty())
         desc =
             "Autorise l’accès aux programmes TV dans les réglages Android pour afficher les"
@@ -1167,8 +1346,8 @@ public class Home extends Activity {
             222,
             205,
             zone == 3 && action == 1);
-      if (m.app && current().title.equals("Favoris"))
-        pill("Déplacer", 616, 222, 122, zone == 3 && action == 2);
+      if (m.app && canMove()) pill("Déplacer", 616, 222, 122, zone == 3 && action == 2);
+      c.restore();
     }
 
     void search() {
@@ -1194,6 +1373,46 @@ public class Home extends Activity {
     void sheet(Item m) {
       box(0, 0, 1280, 720, 0, 0xe4050910);
       box(89, 52, 1102, 616, 26, panel);
+      if (access.active) {
+        access.add(
+            590,
+            "Fermer la fiche",
+            121,
+            603,
+            300,
+            42,
+            false,
+            () -> {
+              back();
+              refresh();
+            });
+        if (expanded)
+          access.add(
+              591,
+              first(m.sources.get(source).synopsis, m.desc),
+              145,
+              150,
+              950,
+              450,
+              true,
+              () -> {
+                back();
+                refresh();
+              });
+        else if (m.sources.size() > 1)
+          access.add(
+              592,
+              "Source suivante",
+              483,
+              395,
+              620,
+              42,
+              false,
+              () -> {
+                source = (source + 1) % m.sources.size();
+                refresh();
+              });
+      }
       if (expanded) {
         txt(m.title, 145, 128, 34, white, 965);
         lines(first(m.sources.get(source).synopsis, m.desc), 146, 182, 950, 22, 14);
@@ -1202,7 +1421,7 @@ public class Home extends Activity {
       }
       Item s = m.sources.get(source);
       Bitmap b = images.get(s.art);
-      if (b == null) b = images.get(m.art);
+      if (b == null && s.art.isEmpty()) b = images.get(m.art);
       art(b, 123, 97, 317, 520, true);
       txt("FICHE    /    " + s.provider().toUpperCase(Locale.ROOT), 483, 110, 17, gold, 640);
       linesTitle(m.title);
@@ -1262,22 +1481,37 @@ public class Home extends Activity {
     protected void onDraw(Canvas canvas) {
       c = canvas;
       c.save();
-      removeCallbacks(tick);
-      postDelayed(tick, 60000 - System.currentTimeMillis() % 60000);
+      access.begin();
+      long now = System.currentTimeMillis();
+      if (minute != now / 60000) {
+        minute = now / 60000;
+        clock = android.text.format.DateFormat.format("HH:mm", new Date(now)).toString();
+        removeCallbacks(tick);
+        postDelayed(tick, 60010 - now % 60000);
+      }
+      compact = zone != 1 && prefs.getBoolean("compact", true) && page < 7;
+      large = prefs.getBoolean("large", true);
+      left = compact ? 92 : 0;
       c.scale(getWidth() / 1280f, getHeight() / 720f);
       c.drawColor(bg);
       long ms = SystemClock.uptimeMillis() - changed;
       zoom = prefs.getBoolean("motion", true) ? 1 + .025f * Math.min(1, ms / 140f) : 1;
-      if (ms < 140) postInvalidateOnAnimation();
+      if (ms < 140 && zone == 0 && !detail && prefs.getBoolean("motion", true))
+        postInvalidateOnAnimation();
       if (page == 7) search();
       else if (page == 8) {
         txt("Réglages", 219, 104, 39, white, 800);
         String[] opts = {
           "Texte agrandi     " + (prefs.getBoolean("large", true) ? "Oui" : "Non"),
           "Animations     " + (prefs.getBoolean("motion", true) ? "Oui" : "Non"),
+          "Menu rétractable     " + (prefs.getBoolean("compact", true) ? "Oui" : "Non"),
+          "Affiches grand format     " + (prefs.getBoolean("roomy", false) ? "Oui" : "Non"),
+          "Toujours afficher KAME au réveil     "
+              + (prefs.getBoolean(HomeKeyService.WAKE, false) ? "Oui" : "Non"),
           "Réglages de la TV"
         };
-        for (int i = 0; i < 3; i++) pill(opts[i], 220, 160 + 66 * i, 575, zone == 0 && action == i);
+        for (int i = 0; i < opts.length; i++)
+          pill(opts[i], 220, 160 + 66 * i, 575, zone == 0 && action == i);
       } else {
         hero(item());
         if (!rows.isEmpty()) {
@@ -1285,46 +1519,79 @@ public class Home extends Activity {
           if (row + 1 < rows.size()) rail(row + 1, current().tall ? 588 : 511);
         }
       }
-      box(0, 0, 183, 720, 0, 0xff0d1626);
-      box(182, 0, 1, 720, 0, 0xff263044);
-      txt("K A M E", 25, 56, 29, gold, 150);
-      txt("CINÉMATHÈQUE", 26, 82, 14, muted, 150);
-      for (int i = 0; i < nav.length; i++) {
-        int y = 125 + i * 52;
-        boolean focus = zone == 1 && menu == i;
-        if (focus) box(12, y, 160, 43, 11, gold);
-        else if (page == i) {
-          box(12, y, 160, 43, 11, panel);
-          box(12, y + 9, 4, 25, 2, gold);
+      if (compact) {
+        box(0, 0, 91, 720, 0, 0xff0d1626);
+        txt("K", 33, 60, 35, gold, 48);
+        for (int i = 0; i < nav.length; i++) {
+          int y = 125 + i * 52;
+          if (i == page) box(17, y, 56, 43, 12, 0xff30384a);
+          if (i == 7) {
+            p.setColor(i == page ? gold : muted);
+            p.setStrokeWidth(2.7f);
+            p.setStyle(Paint.Style.STROKE);
+            c.drawCircle(43, y + 19, 8, p);
+            c.drawLine(49, y + 25, 56, y + 32, p);
+            p.setStyle(Paint.Style.FILL);
+          } else txt(symbols[i], 33, y + 30, 23, i == page ? gold : muted, 43);
         }
-        txt(nav[i], 28, y + 28, 19, focus ? ink : page == i ? gold : muted, 144);
+        txt(clock, 19, 665, 18, white, 70);
+      } else {
+        box(0, 0, 183, 720, 0, 0xff0d1626);
+        box(182, 0, 1, 720, 0, 0xff263044);
+        txt("K A M E", 25, 56, 29, gold, 150);
+        txt("CINÉMATHÈQUE", 26, 82, 14, muted, 150);
+        for (int i = 0; i < nav.length; i++) {
+          int y = 125 + i * 52;
+          boolean focus = zone == 1 && menu == i;
+          if (focus) box(12, y, 160, 43, 11, gold);
+          else if (page == i) {
+            box(12, y, 160, 43, 11, panel);
+            box(12, y + 9, 4, 25, 2, gold);
+          }
+          txt(nav[i], 28, y + 28, 19, focus ? ink : page == i ? gold : muted, 144);
+        }
+        txt(clock, 26, 665, 25, white, 150);
       }
-      txt(
-          android.text.format.DateFormat.format("HH:mm", new Date()).toString(),
-          26,
-          665,
-          25,
-          white,
-          150);
-      box(185, 663, 1095, 57, 0, bg);
+      if (!detail && access.active)
+        for (int i = 0; i < nav.length; i++) {
+          int target = i;
+          access.add(
+              10 + i,
+              nav[i],
+              10,
+              125 + i * 52,
+              162 - left,
+              43,
+              zone == 1 && menu == i,
+              () -> go(target));
+        }
+      box(185 - left, 663, 1095 + left, 57, 0, bg);
       txt(
           moving
               ? "← →   Déplacer       OK   Terminer"
-              : page == 7
-                  ? "↑ ↓   Clavier / résultats      OK   Sélectionner      Retour   Menu"
-                  : zone == 1
-                      ? "↑ ↓   Rubriques       OK   Ouvrir       Retour   "
-                          + (page == 0 ? "Quitter" : "Accueil")
-                      : "Retour   Menu       ↑ ↓   Rangées       ← →   Parcourir       OK   Ouvrir"
-                          + (page < 5 && item() != null && !item().app
-                              ? "       Menu   Ma liste"
-                              : ""),
-          211,
+              : page == 8
+                  ? "↑ ↓   Options       OK   Modifier       Retour   Menu"
+                  : zone == 3
+                      ? "← →   Actions       OK   Valider       ↓   Retour à la carte"
+                      : page == 7
+                          ? "↑ ↓   Clavier / résultats      OK   Sélectionner      Retour   Menu"
+                          : zone == 1
+                              ? "↑ ↓   Rubriques       OK   Ouvrir       Retour   "
+                                  + (page == 0 ? "Quitter" : "Accueil")
+                              : "Retour   Menu       ↑ ↓   Rangées       ← →   Parcourir       OK  "
+                                  + " Ouvrir"
+                                  + (page < 5 && item() != null && !item().app
+                                      ? "       Menu   Ma liste"
+                                      : item() != null && item().app
+                                          ? "       OK long   Favoris"
+                                          : ""),
+          211 - left,
           696,
           16,
           muted,
           1040);
       if (detail && item() != null) sheet(item());
+      access.end();
       c.restore();
     }
   }
