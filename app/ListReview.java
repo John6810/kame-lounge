@@ -4,7 +4,7 @@ import static android.view.KeyEvent.*;
 
 import java.util.*;
 
-/** Chooses one edition for a single unresolved entry of the current profile. */
+/** Review a single edition in a personal or shared list without crossing the two scopes. */
 final class ListReview {
   private final Home home;
   private Catalog.Selection snapshot;
@@ -12,13 +12,18 @@ final class ListReview {
   private final List<Home.Item> choices = new ArrayList<>();
   private String entry;
   private int index, choice, confirm = -1;
+  private boolean shared;
 
   ListReview(Home home) {
     this.home = home;
   }
 
   int count() {
-    return home.selection.pending.size();
+    return home.selection.pending.size() + sharedCount();
+  }
+
+  int sharedCount() {
+    return home.options.together == null ? 0 : home.options.together.pending.size();
   }
 
   boolean active() {
@@ -35,8 +40,13 @@ final class ListReview {
   }
 
   void open() {
+    open(home.selection.pending.isEmpty() && sharedCount() > 0);
+  }
+
+  private void open(boolean together) {
     close();
-    snapshot = home.selection;
+    shared = together;
+    snapshot = shared ? home.options.together : home.selection;
     entries.addAll(snapshot.pending);
     entries.sort(
         Comparator.comparing((String e) -> !snapshot.undecided.contains(e))
@@ -48,9 +58,9 @@ final class ListReview {
   // A catalog arriving between OK and confirmation must never substitute an edition.
   private boolean current() {
     if (!active()) return false;
-    if (home.selection == snapshot) return true;
-    open();
-    home.toast("Ma liste a changé • Vérifie le titre");
+    if ((shared ? home.options.together : home.selection) == snapshot) return true;
+    open(shared);
+    home.toast("La liste a changé • Vérifie le titre");
     return false;
   }
 
@@ -65,7 +75,7 @@ final class ListReview {
 
   private int size() {
     if (confirm >= 0) return 2;
-    return entry == null ? Math.max(1, entries.size()) : choices.size() + 1;
+    return entry == null ? Math.max(1, entries.size()) : choices.size() + (shared ? 2 : 1);
   }
 
   private int cursor() {
@@ -90,6 +100,8 @@ final class ListReview {
       close();
     } else if (entry == null) {
       inspect();
+    } else if (shared && choice > choices.size()) {
+      back();
     } else if (confirm < 0) {
       confirm = 0; // Default to cancellation, including when removal is the only action.
     } else if (confirm == 0) {
@@ -105,12 +117,15 @@ final class ListReview {
       if (updated != snapshot) {
         if (key != null && !home.fits(updated.stored)) return;
         int position = index;
-        home.selection = updated;
-        home.saveList();
+        if (shared) home.options.saveShared(updated);
+        else {
+          home.selection = updated;
+          home.saveList();
+        }
         home.restoreRows();
-        open();
+        open(shared);
         select(position);
-        home.toast(key == null ? "Entrée retirée de Ma liste" : "Édition enregistrée");
+        home.toast(key == null ? (shared ? "Retiré de Soirée à deux" : "Entrée retirée de Ma liste") : "Édition enregistrée");
       }
     }
   }
@@ -126,7 +141,9 @@ final class ListReview {
         && key != KEYCODE_MENU
         && key != KEYCODE_SEARCH) return false;
     if (!current()) return true;
-    if (key == KEYCODE_BACK || key == KEYCODE_DPAD_LEFT) back();
+    if (entry == null && (key == KEYCODE_DPAD_LEFT || key == KEYCODE_DPAD_RIGHT))
+      open(key == KEYCODE_DPAD_RIGHT);
+    else if (key == KEYCODE_BACK || key == KEYCODE_DPAD_LEFT) back();
     else if (key == KEYCODE_DPAD_UP) select(cursor() - 1);
     else if (key == KEYCODE_DPAD_DOWN) select(cursor() + 1);
     else if (ok) activate();
@@ -141,7 +158,8 @@ final class ListReview {
   }
 
   private String choiceLabel(int i) {
-    if (i == choices.size()) return "Retirer cette entrée de Ma liste";
+    if (i > choices.size()) return "Garder pour plus tard";
+    if (i == choices.size()) return shared ? "Retirer des quatre profils" : "Retirer cette entrée de Ma liste";
     Home.Item m = choices.get(i);
     String type = m.type == 2 || m.type == 3 ? "Série" : m.label();
     Set<String> providers = new LinkedHashSet<>();
@@ -163,10 +181,17 @@ final class ListReview {
   }
 
   private String hint() {
-    if (entries.isEmpty()) return "Aucun titre en attente pour ce profil.";
+    if (entries.isEmpty()) return shared ? "Aucun titre en attente dans Soirée à deux." : "Aucun titre en attente pour ce profil.";
     if (home.loading || home.blocked)
       return "Le catalogue est incomplet. Les changements seront possibles au prochain chargement"
           + " complet.";
+    if (shared) {
+      if (confirm >= 0)
+        return (choice == choices.size() ? "Ce titre sera retiré de Soirée à deux" : "Cette édition remplacera le titre partagé")
+          + " pour les quatre profils. Les listes personnelles ne changent pas.";
+      if (entry == null) return "Les titres partagés restent ici même quand une plateforme les retire. Choisis un titre pour le gérer.";
+      return "Choisis une édition de ce titre ou garde-le pour plus tard. Le retrait concerne les quatre profils.";
+    }
     if (entry == null)
       return "Choisis une entrée pour identifier la bonne édition ou retirer son ancienne"
           + " référence. Les autres profils restent inchangés.";
@@ -187,16 +212,27 @@ final class ListReview {
     String heading = entry == null ? "À identifier" : title(entry);
     String sub =
         entries.isEmpty()
-            ? "Ma liste est à jour"
+            ? (shared ? "Soirée à deux est à jour" : "Ma liste est à jour")
             : entry == null
                 ? "Titres en attente"
                 : confirm < 0 ? "Choisir une édition" : "Vérifier le choix";
-    s.txt("MA LISTE    /    " + home.profileName(home.profile), 80, 68, 18, s.gold, 960);
+    s.txt((shared ? "SOIRÉE À DEUX    /    4 PROFILS" : "MA LISTE    /    " + home.profileName(home.profile)), 80, 68, 18, s.gold, 960);
     s.txt(heading, 78, 123, 38, s.white, 1094);
-    s.txt(sub, 80, 178, 21, s.white, 604);
+    if (entry == null) {
+      for (int i = 0; i < 2; i++) {
+        boolean tab = i == 1, selected = tab == shared;
+        int x = 80 + i * 285;
+        String text = tab ? "Soirée à deux  ·  " + sharedCount() : "Ma liste  ·  " + home.selection.pending.size();
+        s.box(x, 141, 272, 42, 10, selected ? 0xff293e5b : s.panel);
+        s.txt(text, x + 17, 169, 19, selected ? s.gold : s.muted, 243);
+        s.access.add(2250 + i, Home.join(text, selected ? "Liste active" : ""), x, 141, 272, 42, false, () -> {
+          if (active() && entry == null) { open(tab); home.refresh(); }
+        });
+      }
+    } else s.txt(sub, 80, 178, 21, s.white, 604);
     if (!entries.isEmpty()) s.txt((pos + 1) + " / " + count, 665, 178, 18, s.muted, 132);
     s.box(800, 200, 400, 396, 18, s.panel);
-    s.txt(confirm >= 0 ? "Confirmation" : "Ce profil", 828, 250, 22, s.gold, 347);
+    s.txt(confirm >= 0 ? "Confirmation" : shared ? "Les quatre profils" : "Ce profil", 828, 250, 22, s.gold, 347);
     if (confirm >= 0) s.lines(choiceLabel(choice), 828, 292, 335, 19, 3);
     s.lines(hint(), 828, confirm >= 0 ? 390 : 300, 335, 19, 7);
     for (int i = first; i < Math.min(count, first + 6); i++) {
@@ -207,7 +243,7 @@ final class ListReview {
       s.txt(text, 100, y + 36, 20, on ? s.ink : s.white, 645);
       final int row = i, stage = confirm >= 0 ? 2 : entry != null ? 1 : 0;
       final Catalog.Selection shown = snapshot;
-      String spoken = Home.join(heading, confirm >= 0 ? choiceLabel(choice) : "", text);
+      String spoken = Home.join(shared ? "Soirée à deux, quatre profils" : "Ma liste", heading, confirm >= 0 ? choiceLabel(choice) : "", text);
       s.access.add(
           2200 + stage * 10 + i - first,
           spoken,
@@ -225,6 +261,6 @@ final class ListReview {
             home.refresh();
           });
     }
-    s.txt("↑ ↓   Choisir       OK   Valider       Retour   Revenir", 80, 670, 18, s.muted, 1060);
+    s.txt((entry == null ? "← →   Liste       " : "") + "↑ ↓   Choisir       OK   Valider       Retour   Revenir", 80, 670, 18, s.muted, 1060);
   }
 }

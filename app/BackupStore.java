@@ -11,13 +11,36 @@ final class BackupStore {
   static final String QUICK = "quick", SECOND = "second", UNDO = "undo", PENDING = "pending";
   static final String DAMAGED = "damaged";
   static final int LIMIT = 2 * 1024 * 1024, MAX_ITEMS = 4096, ALL = -1;
-  private static final int MAGIC = 0x4b414d45, VERSION = 2;
+  private static final int MAGIC = 0x4b414d45, VERSION = 3;
   private static final int FLAG = 1, NUMBER = 2, TEXT = 3, LIST = 4;
   private static final Map<String, Integer> PROFILE = new TreeMap<>(), GLOBAL = new TreeMap<>();
-  private static final Set<String> NEW_KEYS =
+  private static final Set<String> ADDED_24 =
       new HashSet<>(Arrays.asList("landing24", "sources24", "anime24", "together24"));
+  private static final Set<String> ADDED_25 =
+      new HashSet<>(Arrays.asList("keepPins25", "mediaLinks25"));
   private static final Set<String> HISTORY =
-      new HashSet<>(Arrays.asList("recent", "hiddenResume23", "sources24", "anime24"));
+      new HashSet<>(Arrays.asList("recent", "hiddenResume23", "sources24", "anime24", "mediaLinks25"));
+
+  // These bit positions are part of the v3 journal format. An undo must have
+  // exactly the same scope as the restore, even after an application restart.
+  static final int DISPLAY = 1, HOME = 2, SHORTCUTS = 4, TITLES = 8, LOCAL_HISTORY = 16;
+  static final int GROUPS = DISPLAY | HOME | SHORTCUTS | TITLES | LOCAL_HISTORY;
+
+  private static int category(String key) {
+    if (HISTORY.contains(key)) return LOCAL_HISTORY;
+    switch (key) {
+      case "large": case "motion": case "compact": case "roomy": case "cinema": case "theme":
+        return DISPLAY;
+      case "rows22": case "listOnly": case "landing24":
+        return HOME;
+      case "fav": case "pins22": case "pinNames23": case "keepPins25":
+        return SHORTCUTS;
+      case "list22":
+        return TITLES;
+      default:
+        throw new IllegalArgumentException(key);
+    }
+  }
 
   static {
     for (String k : Arrays.asList("large", "motion", "compact", "roomy", "cinema", "listOnly"))
@@ -29,6 +52,8 @@ final class BackupStore {
     PROFILE.put("landing24", TEXT);
     PROFILE.put("sources24", LIST);
     PROFILE.put("anime24", LIST);
+    PROFILE.put("keepPins25", FLAG);
+    PROFILE.put("mediaLinks25", LIST);
     GLOBAL.putAll(PROFILE);
     GLOBAL.put("together24", LIST);
     GLOBAL.put("profile22", NUMBER);
@@ -53,15 +78,20 @@ final class BackupStore {
 
   static final class Snapshot {
     final long time;
-    final int version, scope;
+    final int version, scope, groups;
     final boolean light;
     final List<Map<String, Object>> slots = new ArrayList<>();
 
     Snapshot(long time, int version, int scope, boolean light) {
+      this(time, version, scope, light, GROUPS);
+    }
+
+    private Snapshot(long time, int version, int scope, boolean light, int groups) {
       this.time = time;
       this.version = version;
       this.scope = scope;
       this.light = light;
+      this.groups = groups;
     }
 
     String activeName() {
@@ -78,19 +108,37 @@ final class BackupStore {
     Map<String, Integer> fields(int slot) {
       if (scope != ALL && scope != slot) return Collections.emptyMap();
       Map<String, Integer> keys = new TreeMap<>(slot == 0 && scope == ALL ? GLOBAL : PROFILE);
-      if (version == 1) keys.keySet().removeAll(NEW_KEYS);
+      if (version < 2) keys.keySet().removeAll(ADDED_24);
+      if (version < 3) keys.keySet().removeAll(ADDED_25);
       if (light) keys.keySet().removeAll(HISTORY);
+      if (scope != ALL) keys.keySet().removeIf(k -> (category(k) & groups) == 0);
       return keys;
     }
 
     Snapshot select(int source, int destination) throws IOException {
+      return select(source, destination, groups);
+    }
+
+    Snapshot choose(int selection) throws IOException {
+      return select(scope, scope, selection);
+    }
+
+    private Snapshot select(int source, int destination, int selection) throws IOException {
       check(source == HomeLayout.profile(source) && destination == HomeLayout.profile(destination));
       check(scope == ALL || scope == source);
-      Snapshot single = new Snapshot(time, version, destination, light);
+      check(selection > 0 && (selection & groups) == selection);
+      check(!light || (selection & ~LOCAL_HISTORY) != 0);
+      Snapshot single = new Snapshot(time, version, destination, light, selection);
       for (int i = 0; i < HomeLayout.PROFILES; i++) {
         Map<String, Object> data = new TreeMap<>();
         if (i == destination) {
           data.putAll(slots.get(source));
+          // Defaults depend on the source slot. Moving an implicit default
+          // across the Commun boundary must not invert the user's choices.
+          if ((source == 0) != (destination == 0)) {
+            data.putIfAbsent("listOnly", source != 0);
+            if (version >= 2) data.putIfAbsent("landing24", source == 0 ? "resume" : "last");
+          }
           data.keySet().retainAll(single.fields(i).keySet());
         }
         single.slots.add(data);
@@ -143,6 +191,73 @@ final class BackupStore {
     return capture(new Snapshot(System.currentTimeMillis(), VERSION, scope, light));
   }
 
+  private Snapshot before(Snapshot target) {
+    return capture(new Snapshot(System.currentTimeMillis(), target.version, target.scope,
+        target.light, target.groups));
+  }
+
+  // Defaults without a stored value must compare equal to the same explicit setting.
+  private static Object effective(Snapshot snapshot, String key) {
+    Object value = snapshot.slots.get(snapshot.scope).get(key);
+    if (value != null) return value;
+    switch (key) {
+      case "large":
+      case "motion":
+      case "compact":
+        return true;
+      case "roomy":
+      case "cinema":
+      case "keepPins25":
+        return false;
+      case "listOnly":
+        return snapshot.scope != 0;
+      case "landing24":
+        return snapshot.scope == 0 ? "resume" : "last";
+      case "theme":
+        return "gold";
+      case "rows22":
+        return new HomeLayout("", "").encodeRows();
+      case "pins22":
+      case "pinNames23":
+      case "recent":
+        return "";
+      default:
+        return PROFILE.get(key) == LIST ? Collections.emptySet() : null;
+    }
+  }
+
+  // Counts refer to preference fields, not numbers of list entries.
+  int[] differences(Snapshot selected) throws IOException {
+    check(selected.scope != ALL);
+    Snapshot current = before(selected);
+    int[] changes = new int[Integer.bitCount(GROUPS)];
+    int slot = selected.scope;
+    for (String key : selected.fields(slot).keySet()) {
+      Object a = effective(current, key), b = effective(selected, key);
+      if (!Objects.equals(a, b)) changes[Integer.numberOfTrailingZeros(category(key))]++;
+    }
+    return changes;
+  }
+
+  int estimate(int scope, boolean light) throws IOException {
+    return encode(capture(scope, light)).length;
+  }
+
+  // Dry run only. Restore will capture current settings again just before
+  // writing, so a change made during the confirmation is never lost from undo.
+  int[] preflight(Snapshot incoming) throws IOException {
+    int incomingBytes = encode(incoming).length;
+    return new int[] {incomingBytes, undoBytes(incoming).length};
+  }
+
+  private byte[] undoBytes(Snapshot incoming) throws IOException {
+    try {
+      return encode(before(incoming));
+    } catch (Limit ex) {
+      throw new Limit("Annulation impossible. " + ex.getMessage());
+    }
+  }
+
   private Snapshot capture(Snapshot snapshot) {
     for (int i = 0; i < HomeLayout.PROFILES; i++) {
       Map<String, Object> data = new TreeMap<>();
@@ -191,6 +306,7 @@ final class BackupStore {
     out.writeBoolean(snapshot.light);
     // Keep v1's smaller field set for a journal/undo of a legacy restore.
     out.writeByte(snapshot.version);
+    out.writeByte(snapshot.groups);
     out.writeByte(snapshot.slots.size());
     for (int i = 0; i < snapshot.slots.size(); i++) {
       Map<String, Object> slot = snapshot.slots.get(i);
@@ -229,23 +345,28 @@ final class BackupStore {
               if (!fitsText((String) s))
                 throw new Limit(label + " • Une entrée de " + listName(key) + " est trop longue.");
               out.writeUTF((String) s);
-              if (raw.size() > LIMIT)
-                throw new Limit("La copie dépasse 2 Mio. Essaie un seul profil.");
+                if (raw.size() > LIMIT) throw tooLarge(snapshot);
             }
             break;
           default:
             throw new IOException();
         }
-        if (raw.size() > LIMIT - 4)
-          throw new Limit("La copie dépasse 2 Mio. Essaie un seul profil.");
+        if (raw.size() > LIMIT - 4) throw tooLarge(snapshot);
       }
     }
+    if (raw.size() > LIMIT - 4) throw tooLarge(snapshot);
     CRC32 crc = new CRC32();
     crc.update(raw.toByteArray());
     out.writeInt((int) crc.getValue());
     byte[] result = raw.toByteArray();
     decode(result); // Never replace a good local copy with a file that cannot be read back.
     return result;
+  }
+
+  private static Limit tooLarge(Snapshot snapshot) {
+    return new Limit("La copie dépasse 2 Mio. " + (snapshot.scope == ALL
+        ? "Essaie un seul profil."
+        : "Réduis les listes ou sélectionne moins de catégories à restaurer."));
   }
 
   private static String listName(String key) {
@@ -258,6 +379,8 @@ final class BackupStore {
         return "Liste commune";
       case "anime24":
         return "Animes";
+      case "mediaLinks25":
+        return "Associations de titres";
       default:
         return "Sources";
     }
@@ -291,8 +414,8 @@ final class BackupStore {
     }
   }
 
-  private static void validate(Map<String, Object> values) throws IOException {
-    check(values.containsKey("list22"));
+  private static void validate(Map<String, Object> values, boolean requireTitles) throws IOException {
+    check(!requireTitles || values.containsKey("list22"));
     int id = (int) values.getOrDefault("profile22", 0);
     check(id == HomeLayout.profile(id));
     check(
@@ -337,14 +460,18 @@ final class BackupStore {
     DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
     check(in.readInt() == MAGIC);
     int version = in.readUnsignedShort();
-    check(version == 1 || version == VERSION);
+    check(version >= 1 && version <= VERSION);
     long time = in.readLong();
     int scope = version == 1 ? ALL : in.readUnsignedByte() - 1;
     int light = version == 1 ? 0 : in.readUnsignedByte();
     int schema = version == 1 ? 1 : in.readUnsignedByte();
+    int groups = version < 3 ? GROUPS : in.readUnsignedByte();
     check(scope >= ALL && scope < HomeLayout.PROFILES && light <= 1);
-    check(schema == 1 || schema == VERSION);
-    Snapshot snapshot = new Snapshot(time, schema, scope, light == 1);
+    check(schema >= 1 && schema <= version);
+    check(groups > 0 && (groups & ~GROUPS) == 0);
+    check(scope != ALL || groups == GROUPS);
+    check(light == 0 || (groups & ~LOCAL_HISTORY) != 0);
+    Snapshot snapshot = new Snapshot(time, schema, scope, light == 1, groups);
     check(snapshot.time > 0 && snapshot.time < 253402300800000L);
     check(in.readUnsignedByte() == HomeLayout.PROFILES);
     for (int i = 0; i < HomeLayout.PROFILES; i++) {
@@ -379,7 +506,7 @@ final class BackupStore {
             throw new IOException();
         }
       }
-      if (!fields.isEmpty()) validate(data);
+      if (!fields.isEmpty()) validate(data, fields.containsKey("list22"));
       snapshot.slots.add(data);
     }
     check(in.readInt() == (int) crc.getValue() && in.read() == -1);
@@ -410,6 +537,10 @@ final class BackupStore {
 
   // Neither a corrupt slot nor a missing file can evict the last readable copy.
   long date(String key) throws IOException {
+    return date(key, ALL, false);
+  }
+
+  long date(String key, int scope, boolean light) throws IOException {
     if (!files.exists(key)) return 0;
     byte[] bytes;
     try {
@@ -419,16 +550,27 @@ final class BackupStore {
     }
     try {
       Snapshot s = decode(bytes);
-      return s.scope == ALL && !s.light ? s.time : -1;
+      return s.scope == scope && s.light == light && s.groups == GROUPS ? s.time : -1;
     } catch (IOException corrupt) {
       return -1;
     }
   }
 
   long saveQuick() throws IOException {
-    long a = date(QUICK), b = date(SECOND);
-    String target = a <= b ? QUICK : SECOND;
-    Snapshot copy = capture();
+    return saveLocal(ALL, false);
+  }
+
+  // Neither a profile-only copy nor an export fallback may rotate the two
+  // full backups or overwrite a full profile with a light export.
+  static String localKey(int scope, boolean light) throws IOException {
+    check(scope == HomeLayout.profile(scope) || (scope == ALL && light));
+    return (light ? "light-" : "profile-") + (scope == ALL ? "all" : String.valueOf(scope));
+  }
+
+  long saveLocal(int scope, boolean light) throws IOException {
+    String target = scope == ALL && !light
+        ? (date(QUICK) <= date(SECOND) ? QUICK : SECOND) : localKey(scope, light);
+    Snapshot copy = capture(scope, light);
     byte[] out = encode(copy);
     files.put(target, out);
     check(Arrays.equals(out, files.get(target)));
@@ -479,9 +621,7 @@ final class BackupStore {
     // Validate the final selection before moving the old journal or touching preferences.
     incoming = decode(encode(incoming));
     if (!repair) check(!files.exists(PENDING));
-    Snapshot before =
-        new Snapshot(System.currentTimeMillis(), incoming.version, incoming.scope, incoming.light);
-    byte[] previous = encode(capture(before));
+    byte[] previous = undoBytes(incoming);
     if (repair) {
       check(incoming.scope == ALL && !incoming.light);
       checkCorrupt();

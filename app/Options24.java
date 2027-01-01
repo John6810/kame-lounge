@@ -6,31 +6,49 @@ import java.util.*;
 
 /** Local overlays, profile-specific classification and shared selection. */
 final class Options24 {
-  static final int TITLE = 1, FILTERS = 2, HEALTH = 3;
+  static final int TITLE = 1, FILTERS = 2, HEALTH = 3, SOURCES = 4, LINK = 5;
   static final String SHARED = "Soirée à deux";
   final Home h;
   Catalog.Selection together;
   Set<String> overrides = Collections.emptySet();
   String titleKey = "";
+  private Home.Item linkTarget;
+  private int titleProfile;
   int mode, cursor;
   final Search24 search = new Search24();
+  final CinemaSources sources;
 
   Options24(Home owner) {
     h = owner;
+    sources = new CinemaSources(h);
+  }
+
+  void openSources() {
+    sources.open();
+    mode = SOURCES;
+  }
+
+  void closeSources() {
+    sources.clear();
+    linkTarget = null;
+    mode = 0;
   }
 
   void reset() {
-    mode = 0;
+    closeSources();
     search.clear();
   }
 
   void resolve() {
-    overrides = h.prefs.getStringSet("anime24", Collections.emptySet());
+    MediaLinks.sync(h);
+    Set<String> stored = h.prefs.getStringSet("anime24", Collections.emptySet());
+    overrides = new HashSet<>();
     for (Home.Item m : h.library) {
       Boolean pick =
-          overrides.contains("+" + m.key)
+          stored.contains("+" + m.preferenceKey())
               ? Boolean.TRUE
-              : overrides.contains("-" + m.key) ? Boolean.FALSE : null;
+              : stored.contains("-" + m.preferenceKey()) ? Boolean.FALSE : null;
+      if (pick != null) overrides.add((pick ? "+" : "-") + m.key);
       m.animeOverride = pick;
       for (Home.Item s : m.sources) s.animeOverride = pick;
     }
@@ -44,13 +62,20 @@ final class Options24 {
       h.shelf(SHARED, i -> together.keys.contains(i.key), true);
   }
 
+  boolean titleMode() {
+    return mode == TITLE || mode == LINK;
+  }
+
   boolean validTitle() {
-    return h.detail && h.item() != null && titleKey.equals(h.item().key);
+    return h.detail && h.item() != null && h.profile == titleProfile && titleKey.equals(h.item().key)
+        && (linkTarget == null || linkTarget == h.item());
   }
 
   void openTitle() {
     if (h.item() == null || !h.detail) return;
     titleKey = h.item().key;
+    titleProfile = h.profile;
+    linkTarget = MediaLinks.mayConfirm(h, h.item()) ? h.item() : null;
     cursor = 0;
     mode = TITLE;
   }
@@ -71,18 +96,24 @@ final class Options24 {
     boolean removing = together.keys.contains(titleKey);
     Catalog.Selection next = together.toggle(titleKey);
     if (!removing && !h.fits(next.stored)) return;
-    together = next;
-    h.global.edit().putStringSet("together24", next.stored).apply();
+    saveShared(next);
     h.toast(removing ? "Retiré de Soirée à deux" : "Ajouté à Soirée à deux");
   }
 
+  void saveShared(Catalog.Selection next) {
+    if (h.backup.restoring()) return;
+    together = next;
+    h.global.edit().putStringSet("together24", next.stored).apply();
+  }
+
   void classify(int dir) {
-    Set<String> next = new HashSet<>(overrides);
-    int current = next.contains("+" + titleKey) ? 1 : next.contains("-" + titleKey) ? 2 : 0;
-    next.remove("+" + titleKey);
-    next.remove("-" + titleKey);
+    Set<String> next = new HashSet<>(h.prefs.getStringSet("anime24", Collections.emptySet()));
+    String work = h.item() != null && titleKey.equals(h.item().key) ? h.item().preferenceKey() : titleKey;
+    int current = next.contains("+" + work) ? 1 : next.contains("-" + work) ? 2 : 0;
+    next.remove("+" + work);
+    next.remove("-" + work);
     int pick = (current + dir + 3) % 3;
-    if (pick != 0) next.add((pick == 1 ? "+" : "-") + titleKey);
+    if (pick != 0) next.add((pick == 1 ? "+" : "-") + work);
     if (pick != 0 && !h.fits(next)) return;
     h.prefs.edit().putStringSet("anime24", next).apply();
     resolve();
@@ -102,55 +133,52 @@ final class Options24 {
   }
 
   private String[] labels() {
-    if (mode == FILTERS) return search.labels(h);
-    if (mode == TITLE)
-      return new String[] {
-        together.keys.contains(titleKey) ? "Retirer de Soirée à deux" : "Ajouter à Soirée à deux",
-        "Classer comme anime     ‹  " + classification() + "  ›",
-        "Retour à la fiche"
-      };
-    return new String[] {
-      "Service Home",
-      "Retour au réveil",
-      "Entrées TV",
-      "Catalogue",
-      "Cache d’images en mémoire",
-      "Fermer"
-    };
+    if (mode == LINK)
+      return new String[] {"Annuler", "Rattacher à cette édition · " + Catalog.yearOf(titleKey)};
+    if (mode == FILTERS) {
+      String[] result = search.labels(h);
+      if (search.genres.size() <= 1) result[1] = "Genre indisponible";
+      if (search.years.size() <= 1) result[2] = "Année indisponible";
+      return result;
+    }
+    String share = together.keys.contains(titleKey) ? "Retirer de Soirée à deux" : "Ajouter à Soirée à deux";
+    String anime = "Classer comme anime     ‹  " + classification() + "  ›";
+    return linkTarget != null
+      ? new String[] {share, anime, "Retrouver les anciens choix", "Retour à la fiche"}
+      : new String[] {share, anime, "Retour à la fiche"};
   }
 
-  private String[] values() {
-    return new String[] {
-      h.status,
-      h.option(Home.WAKE) ? "Oui" : "Non",
-      hdmiStatus(),
-      h.loading ? "Chargement…" : h.blocked ? "Lecture incomplète" : h.library.size() + " titres",
-      h.images.status(),
-      ""
-    };
+  private boolean unavailable(int index) {
+    return mode == FILTERS && (index == 1 && search.genres.size() <= 1
+        || index == 2 && search.years.size() <= 1);
   }
 
   private String help() {
+    if (mode == LINK || mode == TITLE && linkTarget != null && cursor == 2)
+      return "D’anciens choix sans année portent ce titre. Rattache leur classement, leurs masquages et leur plateforme à cette édition seulement si c’est bien la même œuvre.";
+    if (mode == TITLE && cursor == labels().length-1) return "Ferme les options pour revenir à la fiche.";
     if (mode == TITLE)
       return cursor == 1
           ? "Le classement ne concerne que ce profil. Auto rétablit le choix du catalogue. Le"
                 + " changement s’applique à la fermeture de la fiche."
           : "Cette liste se retrouve dans Ma liste sur les quatre profils. Les listes personnelles"
                 + " et le suivi de lecture restent séparés de cette sélection.";
-    if (mode == HEALTH)
-      return "État local de KAME. Ouvre Entrées pour relancer la détection HDMI en cas d’erreur. Le"
-                 + " cache indiqué est celui des images en mémoire vive.";
+    if (unavailable(cursor)) return "Le catalogue chargé ne fournit aucun choix pour ce filtre. Les autres critères restent disponibles.";
     return "Gauche et droite modifient un filtre. OK sur Afficher ouvre les résultats. Retour"
                + " annule les changements.";
   }
 
   boolean key(int key) {
-    if (key == KEYCODE_BACK) {
-      mode = 0;
+    if (mode == SOURCES) return sources.key(key);
+    if (titleMode() && !validTitle()) {
+      closeSources();
       return true;
     }
-    if (mode == TITLE && !validTitle()) {
-      mode = 0;
+    if (key == KEYCODE_BACK) {
+      if (mode == LINK) {
+        mode = TITLE;
+        cursor = 2;
+      } else closeSources();
       return true;
     }
     if (mode == HEALTH) {
@@ -164,11 +192,30 @@ final class Options24 {
     int direction = key == KEYCODE_DPAD_LEFT ? -1 : key == KEYCODE_DPAD_RIGHT ? 1 : 0;
     boolean ok = h.confirm(key);
     if (!ok && direction == 0) return true;
-    if (mode == TITLE) {
+    if (mode == LINK) {
+      if (!ok) return true;
+      if (cursor == 0) {
+        mode = TITLE;
+        cursor = 2;
+      } else {
+        boolean saved = MediaLinks.confirm(h, linkTarget);
+        h.toast(saved ? "Choix rattachés à cette édition" : "Rattachement indisponible");
+        openTitle();
+      }
+    } else if (mode == TITLE) {
       if (cursor == 0 && ok) toggleShared();
-      if (cursor == 1) classify(ok ? 1 : direction);
-      if (cursor == 2 && ok) mode = 0;
+      if (cursor == 1) {
+        classify(ok ? 1 : direction);
+        if (linkTarget != null && !MediaLinks.mayConfirm(h, linkTarget)) linkTarget = null;
+      }
+      if (cursor >= 2 && ok) {
+        if (cursor == 2 && linkTarget != null) {
+          mode = LINK;
+          cursor = 0;
+        } else closeSources();
+      }
     } else if (mode == FILTERS) {
+      if (unavailable(cursor)) return true;
       if (cursor < 4) search.cycle(cursor, ok ? 1 : direction);
       else if (ok && cursor == 4) {
         search.apply(h);
@@ -181,35 +228,38 @@ final class Options24 {
   }
 
   void draw(Home.Screen s) {
-    String heading =
-        mode == TITLE ? "Options du titre" : mode == HEALTH ? "Diagnostic KAME" : "Filtres rapides";
+    if (mode == SOURCES) {
+      sources.draw(s);
+      return;
+    }
+    if (mode == HEALTH) {
+      Diagnostic25.draw(h, s, hdmiStatus());
+      return;
+    }
+    String heading = mode == LINK ? "Confirmer l’édition" : mode == TITLE ? "Options du titre" : "Filtres rapides";
     String[] lines = labels();
-    boolean info = mode == HEALTH;
-    String[] vals = info ? values() : null;
     s.txt("K A M E    /    " + h.profileName(h.profile), 87, 68, 17, s.gold, 940);
     s.txt(heading, 85, 129, 39, s.white, 1050);
     s.txt(
-        mode == TITLE
-            ? h.item().title
-            : info
-                ? "Système et médiathèque"
-                : "Recherche  ·  " + (h.query.isEmpty() ? "Tous les titres" : h.query),
+        titleMode()
+            ? Home.join(h.item().title, Catalog.yearOf(titleKey))
+            : "Recherche  ·  " + (h.query.isEmpty() ? "Tous les titres" : h.query),
         88,
         176,
         21,
         s.muted,
         1095);
     int stage = mode;
+    Home.Item shown = h.item();
     for (int i = 0; i < lines.length; i++) {
       final int j = i;
       int y = 211 + i * 64;
-      boolean rowInfo = info && i != lines.length - 1, on = info ? !rowInfo : i == cursor;
+      boolean rowInfo = unavailable(i), on = i == cursor;
       s.box(86, y, 686, 54, 13, on ? s.gold : s.panel);
-      s.txt(lines[i], 107, y + 35, 20, on ? s.ink : s.white, rowInfo ? 307 : 645);
-      if (rowInfo) s.txt(vals[i], 422, y + 34, 18, s.gold, 335);
+      s.txt(lines[i], 107, y + 35, 20, on ? s.ink : rowInfo ? s.muted : s.white, 645);
       s.access.add(
           4400 + stage * 10 + i,
-          Home.join(lines[i], rowInfo ? vals[i] : "", on ? help() : ""),
+          Home.join(lines[i], on ? help() : ""),
           86,
           y,
           686,
@@ -218,7 +268,7 @@ final class Options24 {
           rowInfo
               ? null
               : () -> {
-                if (mode == stage) {
+                if (mode == stage && (mode == FILTERS || shown == h.item())) {
                   cursor = j;
                   key(KEYCODE_DPAD_CENTER);
                   h.refresh();
@@ -228,9 +278,9 @@ final class Options24 {
     s.box(802, 211, 392, 374, 20, 0xff111e30);
     s.box(829, 241, 48, 4, 2, s.gold);
     s.txt(
-        mode == TITLE && cursor != 1
+        mode == TITLE && cursor == 0
             ? "Liste commune"
-            : mode == FILTERS ? "Affiner les résultats" : info ? "Sur cette TV" : "Profil actif",
+            : mode == FILTERS ? "Affiner les résultats" : "Profil actif",
         829,
         289,
         23,
@@ -238,10 +288,8 @@ final class Options24 {
         340);
     s.lines(help(), 829, 340, 330, 19, 8);
     s.txt(
-        info
-            ? "OK ou Retour    Fermer"
-            : "↑ ↓    Choisir         ← →    Modifier         OK    Valider         Retour   "
-                  + " Fermer",
+        mode == LINK ? "↑ ↓    Choisir         OK    Valider         Retour    Annuler" :
+        "↑ ↓    Choisir         ← →    Modifier         OK    Valider         Retour    Fermer",
         89,
         662,
         18,

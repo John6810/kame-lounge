@@ -20,6 +20,13 @@ final class Catalog {
     String edition() {
       return type == 0 || type == 1 ? year : "";
     }
+
+    void fillMissing(Source other) {}
+
+    boolean compatible(Source other) {
+      return (providerId.isEmpty() || other.providerId.isEmpty() || providerId.equals(other.providerId))
+          && (contentId.isEmpty() || other.contentId.isEmpty() || contentId.equals(other.contentId));
+    }
   }
 
   private static final Comparator<Source> PRIORITY =
@@ -55,6 +62,7 @@ final class Catalog {
         if (local != null) {
           String match = null;
           for (T other : local) {
+            if (!s.compatible(other)) continue;
             if ((!s.providerId.isEmpty() && s.providerId.equals(other.providerId))
                 || (!s.contentId.isEmpty() && s.contentId.equals(other.contentId))
                 || (!s.link.isEmpty() && s.link.equals(other.link)))
@@ -68,9 +76,16 @@ final class Catalog {
     }
     for (List<T> group : groups.values()) {
       group.sort(PRIORITY);
-      Set<List<String>> seen = new HashSet<>();
-      group.removeIf(
-          s -> !seen.add(Arrays.asList(s.pkg, s.link, Integer.toString(s.type), s.season, s.ep)));
+      // A Watch Next entry often lacks the metadata of its preview. Preserve progress
+      // and only borrow fields for the very same provider and playback destination.
+      Map<List<String>, T> seen = new HashMap<>();
+      group.removeIf(s -> {
+        List<String> target = Arrays.asList(s.pkg, s.link, Integer.toString(s.type), s.season, s.ep);
+        T first = seen.putIfAbsent(target, s);
+        if (first == null || !first.compatible(s)) return false;
+        first.fillMissing(s);
+        return true;
+      });
     }
     return new ArrayList<>(groups.values());
   }
@@ -118,6 +133,14 @@ final class Catalog {
     return Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  static String episodeId(Source s, String field, String value) {
+    try {
+      return field + fingerprint(MessageDigest.getInstance("SHA-256"), s, field, value);
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
+    }
   }
 
   private static String unique(String a, String b) {

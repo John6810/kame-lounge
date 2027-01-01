@@ -15,6 +15,7 @@ final class ArtworkQueue<T> {
   private final Set<String> running = new HashSet<>();
   private final Runnable idle = this::prefetch;
   private boolean active;
+  private String priority;
 
   ArtworkQueue(
       int limit,
@@ -46,8 +47,15 @@ final class ArtworkQueue<T> {
   }
 
   void display(Map<String, T> visible) {
+    display(visible, null);
+  }
+
+  void display(Map<String, T> visible, String selected) {
     waiting.clear();
-    waiting.addAll(visible.values());
+    priority = selected;
+    if (selected != null && visible.containsKey(selected)) waiting.add(visible.get(selected));
+    for (Map.Entry<String, T> e : visible.entrySet())
+      if (!e.getKey().equals(selected)) waiting.add(e.getValue());
     later.keySet().removeAll(visible.keySet());
     pump();
   }
@@ -77,6 +85,10 @@ final class ArtworkQueue<T> {
   private void pump() {
     if (!active) return;
     cancel.accept(idle);
+    // Reserve one extra physical slot solely for the selected artwork.
+    // Rapid scrolling replaces the waiting row and cannot grow the pool.
+    if (running.size() == limit && !waiting.isEmpty()
+        && key.apply(waiting.peekFirst()).equals(priority)) request(waiting.removeFirst());
     while (running.size() < limit && !waiting.isEmpty()) request(waiting.removeFirst());
     if (running.isEmpty() && !later.isEmpty()) schedule.accept(idle);
   }

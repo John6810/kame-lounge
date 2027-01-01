@@ -142,7 +142,7 @@ public final class BackupTest {
     rejected(() -> store.restore(Arrays.copyOf(initial, initial.length - 2)));
     rejected(() -> store.restore(Arrays.copyOf(initial, initial.length + 1)));
     rejected(() -> BackupStore.read(new ByteArrayInputStream(new byte[BackupStore.LIMIT + 1])));
-    invalid[5] = 3;
+    invalid[5] = 4;
     rejected(() -> BackupStore.decode(invalid));
     for (Object[] field :
         new Object[][] {
@@ -195,6 +195,11 @@ public final class BackupTest {
     profilesAndHistory();
     journalAndRotation();
     limitsAndLegacy();
+    effectiveDefaults();
+    restoreSelectedGroups();
+    scopedCopiesAndFallback();
+    legacy24AndRecovery();
+    largeProfiles();
     privateFiles();
   }
 
@@ -428,5 +433,200 @@ public final class BackupTest {
       java.nio.file.Files.delete(dir.toPath());
     }
     System.out.println("BackupTest 2.4 OK (fichiers PC, .bak 2.3 et remplacement atomique)");
+  }
+
+  static void effectiveDefaults() throws IOException {
+    for (int[] pair : new int[][] {{0,3},{3,0},{1,2}}) {
+      int from = pair[0], to = pair[1];
+      Fixture f = new Fixture();
+      f.prefs[from].edit().remove("landing24").remove("listOnly")
+          .putString("theme","ice").putBoolean("cinema",true).apply();
+      f.prefs[to].edit().remove("landing24").remove("listOnly").apply();
+      BackupStore.Snapshot all = f.store.capture();
+      BackupStore.Snapshot copy = all.select(from, to);
+      assert f.store.differences(copy)[1] == (from != 0 && to != 0 ? 0 : 2);
+      f.store.restore(copy, false);
+      assert f.prefs[to].getBoolean("listOnly",to!=0)==(from!=0);
+      assert f.prefs[to].getString("landing24",to==0 ? "resume" : "last")
+          .equals(from==0 ? "resume" : "last");
+      assert f.prefs[to].getString("theme","").equals("ice") && f.prefs[to].getBoolean("cinema",false);
+      assert !f.prefs[from].contains("landing24");
+      assert !f.prefs[from].contains("listOnly");
+      f.store.restore(f.files.get(BackupStore.UNDO));
+      assert !f.prefs[to].contains("landing24") && !f.prefs[to].contains("listOnly");
+      assert all.slots.equals(f.store.capture().slots);
+    }
+    Fixture f = new Fixture();
+    f.prefs[3].edit().putString("landing24","first").putBoolean("listOnly",false).apply();
+    f.store.restore(f.store.capture(3,true).select(3,0),false);
+    assert f.prefs[0].getString("landing24","").equals("first");
+    assert !f.prefs[0].getBoolean("listOnly",true);
+    System.out.println("BackupTest 2.5 OK (copie croisée, valeurs implicites et explicites, annulation)");
+  }
+
+  static void restoreSelectedGroups() throws IOException {
+    Fixture f = new Fixture();
+    f.prefs[0].edit().putString("theme","ice").putString("landing24","resume")
+        .putBoolean("keepPins25",true).putStringSet("mediaLinks25",Collections.singleton("demo")).apply();
+    BackupStore.Snapshot target = f.store.capture().select(0,3);
+    int[] changes = f.store.differences(target);
+    assert changes.length==Backup.CATEGORIES.length && changes[0]==1
+        && changes[1]>0 && changes[2]==1 && changes[3]==1 && changes[4]>0;
+    rejected(() -> target.choose(0));
+    rejected(() -> target.choose(32));
+    rejected(() -> f.store.capture().choose(BackupStore.HOME));
+    rejected(() -> f.store.capture(3,true).choose(BackupStore.LOCAL_HISTORY));
+    for (int group = 1; group <= BackupStore.GROUPS; group++) {
+      BackupStore.Snapshot before = f.store.capture();
+      BackupStore.Snapshot grouped = target.choose(group);
+      int[] sizes = f.store.preflight(grouped);
+      assert sizes[0] == BackupStore.encode(grouped).length && sizes[1] > 0;
+      f.store.restore(grouped,false);
+      for (String key : target.fields(3).keySet()) {
+        Map<String,Object> expected = (grouped.fields(3).containsKey(key) ? target : before).slots.get(3);
+        assert Objects.equals(expected.get(key),f.prefs[3].getAll().get(key)) : key;
+      }
+      for (int i=0;i<3;i++) assert before.slots.get(i).equals(f.store.capture().slots.get(i));
+      byte[] undo = f.files.get(BackupStore.UNDO);
+      assert undo.length==sizes[1] && BackupStore.decode(undo).groups==group;
+      f.store.restore(undo);
+      assert before.slots.equals(f.store.capture().slots);
+    }
+    BackupStore.Snapshot display = target.choose(BackupStore.DISPLAY);
+    rejected(() -> display.choose(BackupStore.HOME));
+    display.slots.get(3).put("keepPins25",true);
+    rejected(() -> f.store.preflight(display));
+    f.store.restore(target.choose(BackupStore.DISPLAY),false);
+    f.prefs[3].edit().putString("landing24","first").apply();
+    f.store.restore(f.files.get(BackupStore.UNDO));
+    assert f.prefs[3].getString("theme","").equals("gold");
+    assert f.prefs[3].getString("landing24","").equals("first");
+    // Simulate process death before publication of a profile-only transaction.
+    f.files.put(BackupStore.PENDING,f.files.get(BackupStore.UNDO));
+    f.prefs[3].edit().putString("landing24","resume").apply();
+    new BackupStore(f.files,f.prefs).recover();
+    assert f.prefs[3].getString("theme","").equals("ice");
+    assert f.prefs[3].getString("landing24","").equals("resume");
+    System.out.println("BackupTest 2.5 OK (31 sélections, journal et annulation limités aux catégories choisies)");
+  }
+
+  static void scopedCopiesAndFallback() throws IOException {
+    Fixture f = new Fixture();
+    f.store.saveQuick();
+    f.store.saveQuick();
+    byte[] a=f.files.get(BackupStore.QUICK), b=f.files.get(BackupStore.SECOND);
+    Set<String> keys = new HashSet<>();
+    for(int id=0;id<4;id++){
+      f.prefs[id].edit().putStringSet("mediaLinks25",Collections.singleton("demo-link"))
+          .putBoolean("keepPins25",true).apply();
+      assert Backup.scopeOf(235+id)==id;
+      for(boolean light : new boolean[]{false,true}){
+        String key = BackupStore.localKey(id,light);
+        assert keys.add(key);
+        int size = f.store.estimate(id,light);
+        assert !f.files.exists(key);
+        long date = f.store.saveLocal(id,light);
+        assert f.store.date(key,id,light)==date && f.store.date(key,id,!light)<0;
+        assert f.files.get(key).length==size;
+        BackupStore.Snapshot snapshot = BackupStore.decode(f.files.get(key));
+        assert snapshot.scope==id && snapshot.light==light;
+        for(int i=0;i<4;i++) if (i!=id) assert snapshot.slots.get(i).isEmpty();
+        Map<String,Object> values=snapshot.slots.get(id);
+        assert values.get("keepPins25").equals(true);
+        assert !values.containsKey("name1") && !values.containsKey("profile22")
+            && !values.containsKey("together24");
+        assert values.containsKey("mediaLinks25")!=light;
+        assert values.containsKey("recent")!=light;
+      }
+    }
+    assert Backup.scopeOf(234)==BackupStore.ALL && Backup.scopeOf(232)==BackupStore.ALL;
+    f.store.saveLocal(BackupStore.ALL,true);
+    assert keys.add(BackupStore.localKey(BackupStore.ALL,true));
+    rejected(() -> f.store.saveLocal(7,true));
+    assert Arrays.equals(a,f.files.get(BackupStore.QUICK)) && Arrays.equals(b,f.files.get(BackupStore.SECOND));
+    String key=BackupStore.localKey(3,false);
+    byte[] good=f.files.get(key);
+    f.files.fail=key;
+    rejected(() -> f.store.saveLocal(3,false));
+    assert Arrays.equals(good,f.files.get(key));
+    System.out.println("BackupTest 2.5 OK (copies privées par profil, repli allégé séparé, protection des copies complètes)");
+  }
+
+  static byte[] legacy24() throws IOException {
+    // Wire format written by 2.4. No category byte or 2.5 keys.
+    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+    DataOutputStream out=new DataOutputStream(bytes);
+    out.writeInt(0x4b414d45);
+    out.writeShort(2);
+    out.writeLong(123456L);
+    out.writeByte(0);
+    out.writeBoolean(false);
+    out.writeByte(2);
+    out.writeByte(4);
+    for(int id=0;id<4;id++){
+      out.writeByte(2);
+      out.writeUTF("list22");
+      out.writeByte(4);
+      out.writeShort(0);
+      out.writeUTF("landing24");
+      out.writeByte(3);
+      out.writeUTF("first");
+    }
+    java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+    crc.update(bytes.toByteArray());
+    out.writeInt((int)crc.getValue());
+    return bytes.toByteArray();
+  }
+
+  static void legacy24AndRecovery() throws IOException {
+    for (byte[] bytes:new byte[][]{legacy(),legacy24()}) {
+      Fixture f=new Fixture();
+      f.prefs[1].edit().putBoolean("keepPins25",true)
+          .putStringSet("mediaLinks25",Collections.singleton("restant")).apply();
+      BackupStore.Snapshot old=BackupStore.decode(bytes);
+      assert old.version==(bytes[5]&255);
+      f.store.restore(bytes);
+      assert f.prefs[1].getString("landing24","").equals(old.version==1 ? "last" : "first");
+      assert f.prefs[1].getBoolean("keepPins25",false);
+      assert f.prefs[1].getStringSet("mediaLinks25",null).contains("restant");
+      f.prefs[1].edit().putBoolean("keepPins25",false).apply();
+      f.store.restore(f.files.get(BackupStore.UNDO));
+      assert !f.prefs[1].getBoolean("keepPins25",true);
+      f.prefs[1].edit().putString("landing24","resume").apply();
+      f.store.restore(old.select(0,1).choose(BackupStore.HOME),false);
+      assert f.prefs[1].getString("landing24","").equals(old.version==1 ? "resume" : "first");
+      assert !f.prefs[1].getBoolean("listOnly",true);
+    }
+    System.out.println("BackupTest 2.5 OK (formats 2.3 et 2.4, préservation des réglages modernes)");
+  }
+
+  static void largeProfiles() throws IOException {
+    Fixture f = new Fixture();
+    f.store.saveQuick();
+    byte[] small = f.files.get(BackupStore.QUICK);
+    BackupStore.Snapshot target = BackupStore.decode(small);
+    Set<String> entries = new HashSet<>();
+    String suffix=String.join("", Collections.nCopies(184, "x"));
+    for (int n=0;n<3000;n++) entries.add("titre-"+n+"-"+suffix);
+    for (int id=0;id<4;id++) f.prefs[id].edit().putStringSet("list22",entries).apply();
+    rejected(()->f.store.estimate(BackupStore.ALL,false));
+    try {
+      f.store.preflight(target);
+      throw new AssertionError();
+    } catch (BackupStore.Limit ex) {
+      assert ex.getMessage().contains("Annulation");
+    }
+    assert f.files.vault.size()==1 && Arrays.equals(small,f.files.get(BackupStore.QUICK));
+    for(int id=0;id<4;id++){
+      int size = f.store.estimate(id,false);
+      assert size>0 && size<BackupStore.LIMIT;
+      f.store.saveLocal(id,false);
+      assert f.files.get(BackupStore.localKey(id,false)).length==size;
+    }
+    assert f.store.preflight(target.select(1,1))[1] < BackupStore.LIMIT;
+    f.store.restore(target.select(1,1),false);
+    assert f.prefs[1].getStringSet("list22",null).size()==1;
+    assert f.prefs[0].getStringSet("list22",null).size()==3000;
+    System.out.println("BackupTest 2.5 OK (4 × 3 000 titres, annulation trop grande détectée avant écriture, copies séparées utilisables)");
   }
 }

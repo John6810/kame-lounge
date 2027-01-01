@@ -9,9 +9,19 @@ final class MediaChoice {
 
   private MediaChoice() {}
 
-  private static String prefix(Home.Item item) {
-    byte[] key = item.key.getBytes(StandardCharsets.UTF_8);
+  static String prefix(String work) {
+    byte[] key = work.getBytes(StandardCharsets.UTF_8);
     return Base64.getUrlEncoder().withoutPadding().encodeToString(key) + ".";
+  }
+
+  static String work(String entry) {
+    int dot = entry.indexOf('.');
+    if (dot < 1) return "";
+    try {
+      return new String(Base64.getUrlDecoder().decode(entry.substring(0, dot)), StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException obsolete) {
+      return "";
+    }
   }
 
   private static boolean series(Home.Item item) {
@@ -29,12 +39,14 @@ final class MediaChoice {
         || home.source >= card.sources.size()
         || card.sources.get(home.source) != selected
         || card.sources.stream().noneMatch(src -> !src.pkg.equals(selected.pkg))) return;
-    String key = prefix(selected);
+    String key = prefix(selected.preferenceKey());
     Set<String> entries = new HashSet<>(home.prefs.getStringSet(SETTING, Collections.emptySet()));
     entries.removeIf(entry -> entry.startsWith(key));
     entries.add(key + selected.pkg);
-    if (BackupStore.fits(entries)) home.prefs.edit().putStringSet(SETTING, entries).apply();
-    else home.toast("La préférence de plateforme n’a pas pu être enregistrée");
+    if (BackupStore.fits(entries)) {
+      home.prefs.edit().putStringSet(SETTING, entries).apply();
+      MediaLinks.sync(home);
+    } else home.toast("La préférence de plateforme n’a pas pu être enregistrée");
   }
 
   private static boolean sameTarget(Home.Item current, Home.Item alternative) {
@@ -52,7 +64,7 @@ final class MediaChoice {
     if (!series(item) || item.sources.size() < 2) return item;
     Set<String> entries = home.prefs.getStringSet(SETTING, Collections.emptySet());
     if (entries.isEmpty()) return item;
-    String key = prefix(item);
+    String key = prefix(item.preferenceKey());
     if (entries.contains(key + item.pkg)) return item;
     for (Home.Item other : item.sources)
       if (entries.contains(key + other.pkg) && sameTarget(item, other))

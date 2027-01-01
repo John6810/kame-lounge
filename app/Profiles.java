@@ -36,7 +36,7 @@ final class Profiles {
   static void key(Home h, int k) {
     if (k == KEYCODE_BACK) {
       h.quickProfile = -1;
-      h.zone = 0;
+      h.zone = h.page == 7 ? 2 : 0;
       h.menu = h.page;
     } else if (h.confirm(k)) h.changeProfile(h.quickProfile);
     else if (k == KEYCODE_DPAD_LEFT || k == KEYCODE_DPAD_RIGHT) {

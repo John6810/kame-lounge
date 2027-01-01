@@ -1,0 +1,32 @@
+BackupTest OK (4 profils, validation, échec de commit, annulation et reprise)
+BackupTest 2.4 OK (export allégé, confidentialité, restauration et annulation ciblées)
+BackupTest 2.4 OK (rotation, échec de publication, journal isolé, sélecteur factice)
+BackupTest 2.4 OK (v1, limites UTF, 4 096 entrées, 2 Mio et isolation)
+BackupTest 2.5 OK (copie croisée, valeurs implicites et explicites, annulation)
+BackupTest 2.5 OK (31 sélections, journal et annulation limités aux catégories choisies)
+BackupTest 2.5 OK (copies privées par profil, repli allégé séparé, protection des copies complètes)
+BackupTest 2.5 OK (formats 2.3 et 2.4, préservation des réglages modernes)
+BackupTest 2.5 OK (4 × 3 000 titres, annulation trop grande détectée avant écriture, copies séparées utilisables)
+BackupTest 2.4 OK (fichiers PC, .bak 2.3 et remplacement atomique)
+CatalogTest OK (200 permutations, favorites and provider changes)
+FavoriteMoveTest OK
+HomeLayoutTest OK
+InputRefreshTest OK (late CEC, removal, timeouts, blocked and saturated readers)
+Media23Test OK (episodes, synopsis, search, artwork provenance, list review)
+Media24Test OK (editions, episodes, masks, genres, search, providers)
+Media25Test OK (genres, épisodes incomplets, préférences, éditions, profils)
+NavigationTest OK
+PinPanelTest OK (cold retry, catalog delay, hotplug, offline edit, reorder, profiles)
+ReliabilityTest OK
+SourceLabelTest OK
+System25Test OK (retour tardif, sélection manuelle, diagnostic, images)
+Cinéma PC · 7 cartes, 7 affiches prioritaires, 7 reportées
+Usage24Test OK (Home, partage, diagnostic, filtres, masquage, actualisation, accessibilité, images et limites)
+Usage25Test • Trois plateformes, épisode et série, préférence, accès direct, partage et retrait, action périmée ignorée
+Usage25Test • Titres partagés indisponibles, garder, annuler, actualiser, retirer et réassocier sans toucher aux listes personnelles
+Usage25Test • Retour clavier, dernier résultat disparu, genre absent, mise à jour de la fiche sans activation involontaire
+Usage25Test • Épingle grisée par profil, réessai sans commutation, retour de la même entrée
+Usage25Test • Ancien choix sans année, annulation par défaut et rattachement confirmé à la bonne édition et au bon profil
+Usage25Test • Diagnostic avec compteurs par titre, par plateforme et confirmations locales simulées
+RemoteTest OK (Home, TvAccess, profils, rangées, entrées, favoris, épisodes)
+SalonTest OK (sélecteur rapide, thèmes, cinéma, masquage, lecture, suggestions, réglages)

@@ -64,7 +64,15 @@ final class TvAccess extends AccessibilityNodeProvider {
             (x + w) * W / 1280,
             Math.min(y >= 663 ? 720 : 663, y + h) * H / 720);
     if (r.isEmpty()) return;
-    targets.put(id, new Target(label, r, run));
+    Runnable click = run;
+    if (run != null && host.getContext() instanceof Home) {
+      Home home = (Home) host.getContext();
+      click = () -> {
+        home.pendingHome = false;
+        run.run();
+      };
+    }
+    targets.put(id, new Target(label, r, click));
     if (selected) cursor = id;
   }
 

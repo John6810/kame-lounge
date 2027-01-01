@@ -197,7 +197,11 @@ final class Backup {
                   deferredResult = null;
                   dismiss();
                   home.screen.invalidate();
-                  if (failure instanceof BackupStore.Limit) home.toast(failure.getMessage());
+                  if (failure instanceof BackupStore.Limit) {
+                    if (current == generation)
+                      show(new AlertDialog.Builder(home).setTitle("Taille de la sauvegarde")
+                          .setMessage(failure.getMessage()).setPositiveButton("Fermer", null));
+                  }
                   else if (retry && corruptJournal)
                     home.toast("Journal illisible. Appuie sur OK pour choisir une solution.");
                   else if (retry)
@@ -324,52 +328,103 @@ final class Backup {
   }
 
   private void saveLocal() {
-    confirm(
-        "Sauvegarder les quatre profils ?",
-        "KAME garde deux copies privées sur cette TV et remplace la plus ancienne. Elles"
-            + " contiennent aussi les historiques locaux et seront supprimées à la"
-            + " désinstallation.",
+    String[] choices = new String[HomeLayout.PROFILES + 1];
+    choices[0] = "Les quatre profils et les options communes";
+    for (int i = 0; i < HomeLayout.PROFILES; i++) choices[i + 1] = "Un profil • " + home.profileName(i);
+    menu("Sauvegarder sur cette TV", choices, index -> saveLocal(index - 1, false));
+  }
+
+  private static String size(int bytes) {
+    return String.format(Locale.FRANCE, "%,d octets", bytes);
+  }
+
+  private void checkSpace(int bytes) throws BackupStore.Limit {
+    long space = files().dir.getUsableSpace();
+    if (space > 0 && space < bytes)
+      throw new BackupStore.Limit("Espace local insuffisant. Il faut au moins " + size(bytes) + ".");
+  }
+
+  private void saveLocal(int scope, boolean light) {
+    boolean all = scope == BackupStore.ALL;
+    String title = all ? "Les quatre profils" : "Profil • " + home.profileName(scope);
+    String detail = all && !light
+        ? "La plus ancienne des deux copies complètes sera remplacée si nécessaire."
+        : "Cette copie remplace uniquement celle du même type dans son emplacement dédié.";
+    String privacy = all
+        ? "Les noms, les options communes et Soirée à deux sont inclus."
+        : "Sans nom, options communes ni Soirée à deux.";
+    run("Calcul de la taille…", false, () -> {
+      int bytes = store().estimate(scope, light);
+      checkSpace(bytes);
+      return bytes;
+    }, bytes -> confirm(
+        title + (light ? " • Allégé" : " • Complet"),
+        size(bytes) + " sur 2 Mio. " + privacy
+            + (light ? " Sans historiques locaux." : " Historiques locaux inclus.")
+            + "\n\n" + detail + " La désinstallation supprime les copies privées.",
         "Sauvegarder",
-        () ->
-            run(
-                "Sauvegarde en cours…",
-                false,
-                () -> store().saveQuick(),
-                time -> home.toast("Copie vérifiée • " + date(time))));
+        () -> run("Sauvegarde en cours…", false,
+            () -> store().saveLocal(scope, light),
+            time -> home.toast("Copie privée vérifiée • " + date(time)))));
+  }
+
+  private static final class LocalCopy {
+    final String key;
+    final int scope;
+    final boolean light;
+    final long time;
+
+    LocalCopy(BackupStore store, String key, int scope, boolean light) throws IOException {
+      this.key = key;
+      this.scope = scope;
+      this.light = light;
+      this.time = store.date(key, scope, light);
+    }
   }
 
   private void localCopies() {
+    boolean recovery = needsRecovery;
     run(
         "Vérification des copies…",
         false,
         () -> {
           BackupStore s = store();
-          return new long[] {s.date(BackupStore.QUICK), s.date(BackupStore.SECOND)};
+          List<LocalCopy> entries = new ArrayList<>();
+          entries.add(new LocalCopy(s, BackupStore.QUICK, BackupStore.ALL, false));
+          entries.add(new LocalCopy(s, BackupStore.SECOND, BackupStore.ALL, false));
+          if (entries.get(0).time < entries.get(1).time) Collections.swap(entries, 0, 1);
+          if (!recovery) {
+            for (boolean light : new boolean[] {false, true}) {
+              for (int scope = light ? BackupStore.ALL : 0; scope < HomeLayout.PROFILES; scope++) {
+                LocalCopy extra = new LocalCopy(s, BackupStore.localKey(scope, light), scope, light);
+                if (extra.time != 0) entries.add(extra);
+              }
+            }
+          }
+          return entries;
         },
-        times -> {
-          String[] names = {BackupStore.QUICK, BackupStore.SECOND};
-          int first = times[0] >= times[1] ? 0 : 1;
-          String[] labels = new String[2];
-          for (int i = 0; i < 2; i++) {
-            long time = times[first ^ i];
-            labels[i] =
-                time < 0
-                    ? "Copie illisible"
-                    : time == 0
-                        ? "Emplacement libre"
-                        : (i == 0 ? "Dernière copie • " : "Copie précédente • ") + date(time);
+        entries -> {
+          String[] labels = new String[entries.size()];
+          for (int i = 0; i < entries.size(); i++) {
+            LocalCopy entry = entries.get(i);
+            String label = entry.scope == BackupStore.ALL
+                ? (i == 1 ? "Quatre profils • Précédente" : "Quatre profils")
+                : home.profileName(entry.scope);
+            String state = entry.time < 0 ? "Copie illisible"
+                : entry.time == 0 ? "Emplacement libre" : date(entry.time);
+            labels[i] = label + (entry.light ? " • Allégé" : "") + " • " + state;
           }
           menu(
               "Copies privées sur cette TV",
               labels,
               index -> {
-                int selected = first ^ index;
-                if (times[selected] <= 0) {
+                LocalCopy selected = entries.get(index);
+                if (selected.time <= 0) {
                   home.toast(
-                      times[selected] < 0
+                      selected.time < 0
                           ? "Copie endommagée. Essaie l’autre copie."
                           : "Aucune copie à cet emplacement.");
-                } else preview(() -> files().get(names[selected]), false);
+                } else preview(() -> files().get(selected.key), false);
               });
         });
   }
@@ -378,7 +433,12 @@ final class Backup {
     run(
         "Vérification de la copie…",
         false,
-        () -> BackupStore.decode(source.call()),
+        () -> {
+          BackupStore.Snapshot snapshot = BackupStore.decode(source.call());
+          if (!undo && snapshot.groups != BackupStore.GROUPS)
+            throw new IOException("Copie d’annulation réservée à cette TV.");
+          return snapshot;
+        },
         snapshot -> {
           if (undo || needsRecovery) {
             if (needsRecovery && (snapshot.scope != BackupStore.ALL || snapshot.light)) {
@@ -406,21 +466,70 @@ final class Backup {
 
   private void destination(BackupStore.Snapshot snapshot, int source) {
     String[] names = new String[HomeLayout.PROFILES];
-    for (int i = 0; i < names.length; i++) names[i] = home.profileName(i);
-    String origin = snapshot.scope == BackupStore.ALL ? snapshot.name(source) : "Profil du fichier";
+    // Keep the original slot first so confirming the suggested target does
+    // not accidentally select Commun when restoring a personal profile.
+    for (int i = 0; i < names.length; i++) names[i] = home.profileName((source+i)%names.length);
+    String origin = snapshot.scope == BackupStore.ALL ? snapshot.name(source) : "Copie individuelle";
     menu(
         origin + " • Quel profil remplacer ?",
         names,
-        target -> {
+        index -> {
           try {
-            confirmRestore(snapshot.select(source, target), false);
+            int target = (source+index)%names.length;
+            BackupStore.Snapshot selected = snapshot.select(source, target);
+            run("Comparaison des réglages…", false, () -> store().differences(selected),
+                counts -> chooseGroups(selected, counts));
           } catch (IOException invalid) {
             home.toast("Profil incompatible.");
           }
         });
   }
 
+  static final String[] CATEGORIES = {
+    "Affichage, cinéma et thème",
+    "Rangées, suggestions et retour Home",
+    "Favoris et épingles",
+    "Ma liste",
+    "Historiques et choix des titres"
+  };
+
+  private void chooseGroups(BackupStore.Snapshot snapshot, int[] counts) {
+    int count = CATEGORIES.length - (snapshot.light ? 1 : 0);
+    boolean[] picked = new boolean[count];
+    String[] items = new String[count];
+    for (int i = 0; i < count; i++) {
+      picked[i] = counts[i] > 0;
+      items[i] = CATEGORIES[i] + " • " + (counts[i] == 0 ? "identique"
+          : counts[i] == 1 ? "1 différence" : counts[i] + " différences");
+    }
+    show(new AlertDialog.Builder(home)
+        .setTitle(home.profileName(snapshot.scope) + " • Que remplacer ?")
+        .setMultiChoiceItems(items, picked, (dialog, index, checked) -> picked[index] = checked)
+        .setNegativeButton("Annuler", null)
+        .setPositiveButton("Vérifier", (dialog, button) -> {
+          int groups = 0;
+          for (int i = 0; i < picked.length; i++) if (picked[i]) groups |= 1 << i;
+          if (groups == 0) {
+            home.toast("Aucune catégorie sélectionnée. Aucun changement.");
+            return;
+          }
+          try {
+            confirmRestore(snapshot.choose(groups), false);
+          } catch (IOException invalid) {
+            home.toast("Sélection incompatible.");
+          }
+        }));
+  }
+
   private void confirmRestore(BackupStore.Snapshot snapshot, boolean undo) {
+    run("Vérification de la restauration et de l’annulation…", false, () -> {
+      int[] sizes = store().preflight(snapshot);
+      checkSpace(sizes[1]);
+      return sizes;
+    }, sizes -> confirmRestoreReady(snapshot, undo, sizes));
+  }
+
+  private void confirmRestoreReady(BackupStore.Snapshot snapshot, boolean undo, int[] sizes) {
     boolean repair = needsRecovery;
     String what =
         snapshot.scope == BackupStore.ALL
@@ -428,12 +537,21 @@ final class Backup {
                 + " restauration • "
                 + snapshot.activeName()
                 + "."
-            : "Seul le contenu de « "
+            : "Seul le profil « "
                 + home.profileName(snapshot.scope)
-                + " » sera remplacé. Les noms, les autres profils et les options communes sont"
-                + " conservés.";
+                + " » sera modifié. Les noms, les autres profils et les options communes sont conservés.";
+    if (snapshot.scope != BackupStore.ALL) {
+      List<String> groups = new ArrayList<>();
+      for (int i = 0; i < CATEGORIES.length; i++) {
+        int mask = 1 << i;
+        if ((snapshot.groups & mask) != 0 && !(snapshot.light && mask == BackupStore.LOCAL_HISTORY))
+          groups.add(CATEGORIES[i]);
+      }
+      what += "\n" + String.join(" • ", groups) + ".";
+    }
     if (snapshot.light) what += " Les historiques locaux sont conservés.";
-    if (snapshot.version == 1) what += " Les options ajoutées en 2.4 sont conservées.";
+    if (snapshot.version == 1) what += " Les options ajoutées depuis la 2.4 sont conservées.";
+    else if (snapshot.version == 2) what += " Les options ajoutées en 2.5 sont conservées.";
     if (repair) what += " Le journal endommagé sera isolé. L’état actuel peut être incomplet.";
     confirm(
         undo ? "Annuler la dernière restauration ?" : "Restaurer cette copie ?",
@@ -441,7 +559,8 @@ final class Backup {
             + date(snapshot.time)
             + ".\n\n"
             + what
-            + "\n\nL’état précédent sera conservé pour annuler cette action.",
+            + "\n\nCopie • " + size(sizes[0]) + "     Annulation • " + size(sizes[1])
+            + "\nL’état précédent sera conservé pour annuler cette action.",
         undo ? "Rétablir" : "Restaurer",
         () ->
             run(
@@ -480,30 +599,38 @@ final class Backup {
           String history =
               choice == 2
                   ? "Le fichier inclut les applis récentes, les reprises masquées, les plateformes"
-                        + " préférées et le classement des animes."
+                        + " préférées, les associations de titres et le classement des animes."
                   : "Le fichier exclut les applis récentes, les reprises masquées, les plateformes"
-                        + " préférées et le classement des animes.";
-          confirm(
+                        + " préférées, les associations de titres et le classement des animes.";
+          run("Calcul de la taille…", false,
+              () -> store().estimate(scopeOf(request), request != EXPORT),
+              bytes -> confirm(
               "Exporter vers un emplacement privé ?",
-              scope
+              size(bytes) + " sur 2 Mio. " + scope
                   + "\n\n"
                   + history
                   + "\n\n"
                   + "Le fichier n’est pas chiffré. Il contient les listes, réglages et raccourcis.",
               "Choisir un fichier",
-              () -> pick(request));
+              () -> pick(request)));
         });
   }
 
-  private void fallback(boolean exporting, String detail) {
+  static int scopeOf(int request) {
+    return request >= SINGLE ? request - SINGLE : BackupStore.ALL;
+  }
+
+  private void fallback(int request, String detail) {
+    boolean exporting = request != IMPORT;
     confirm(
         "Fichiers sur cette TV",
         detail
-            + " Certains téléviseurs ne proposent pas de sélecteur fonctionnel. Les deux copies"
-            + " privées restent disponibles sans réseau et disparaissent à la désinstallation.",
-        exporting ? "Sauvegarder sur cette TV" : "Voir les copies de la TV",
+            + (exporting ? " Une copie privée du même type peut être conservée sur cette TV."
+                         : " Tu peux consulter les copies privées sur cette TV.")
+            + " Ces copies disparaissent à la désinstallation.",
+        exporting ? "Préparer une copie privée" : "Voir les copies de la TV",
         () -> {
-          if (exporting) saveLocal();
+          if (exporting) saveLocal(scopeOf(request), request != EXPORT);
           else localCopies();
         });
   }
@@ -527,17 +654,17 @@ final class Backup {
             .setType(export ? "application/octet-stream" : "*/*");
     if (export) {
       String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-      intent.putExtra(Intent.EXTRA_TITLE, "KAME-2.4-" + stamp + ".kame");
+      intent.putExtra(Intent.EXTRA_TITLE, "KAME-2.5-" + stamp + ".kame");
     }
     try {
       ComponentName target = intent.resolveActivity(home.getPackageManager());
       if (target != null && placeholder(target.flattenToString())) {
-        fallback(export, "Le sélecteur annoncé par Android est un écran de remplacement.");
+        fallback(request, "Le sélecteur annoncé par Android est un écran de remplacement.");
         return;
       }
       home.startActivityForResult(intent, request);
     } catch (RuntimeException missingPicker) {
-      fallback(export, "Sélecteur de fichiers indisponible.");
+      fallback(request, "Sélecteur de fichiers indisponible.");
     }
   }
 
@@ -561,7 +688,7 @@ final class Backup {
     Uri uri = data == null ? null : data.getData();
     if (result != Activity.RESULT_OK || uri == null || !"content".equals(uri.getScheme())) {
       fallback(
-          request != IMPORT,
+          request,
           result != Activity.RESULT_OK
               ? "Choix annulé ou sélecteur indisponible."
               : "Emplacement non pris en charge.");
@@ -574,7 +701,7 @@ final class Backup {
           "Export en cours…",
           false,
           () -> {
-            int scope = request >= SINGLE ? request - SINGLE : BackupStore.ALL;
+            int scope = scopeOf(request);
             byte[] bytes = BackupStore.encode(store().capture(scope, request != EXPORT));
             try (OutputStream output = home.getContentResolver().openOutputStream(uri, "wt")) {
               if (output == null) throw new IOException();
@@ -590,7 +717,7 @@ final class Backup {
             if (verified) home.toast("Fichier KAME exporté et vérifié.");
             else
               fallback(
-                  true,
+                  request,
                   "Impossible de vérifier le fichier après écriture. Ne compte pas sur cette"
                       + " copie.");
           });

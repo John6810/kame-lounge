@@ -4,7 +4,7 @@ import java.util.function.*;
 
 // All events and the delayed callback run on the main thread.
 final class HomeWake {
-  private final BooleanSupplier enabled, interactive, launch;
+  private final BooleanSupplier enabled, interactive, launch, launchWake;
   private final LongSupplier uptime;
   private final Consumer<Runnable> schedule, cancel;
   private final Runnable wake = this::onWake;
@@ -18,9 +18,21 @@ final class HomeWake {
       LongSupplier uptime,
       Consumer<Runnable> schedule,
       Consumer<Runnable> cancel) {
+    this(enabled, interactive, launch, launch, uptime, schedule, cancel);
+  }
+
+  HomeWake(
+      BooleanSupplier enabled,
+      BooleanSupplier interactive,
+      BooleanSupplier launch,
+      BooleanSupplier launchWake,
+      LongSupplier uptime,
+      Consumer<Runnable> schedule,
+      Consumer<Runnable> cancel) {
     this.enabled = enabled;
     this.interactive = interactive;
     this.launch = launch;
+    this.launchWake = launchWake;
     this.uptime = uptime;
     this.schedule = schedule;
     this.cancel = cancel;
@@ -57,7 +69,7 @@ final class HomeWake {
 
   private boolean launchForWake() {
     long started = uptime.getAsLong();
-    if (!launch.getAsBoolean()) return false;
+    if (!launchWake.getAsBoolean()) return false;
     handledThrough = started;
     return true;
   }
@@ -68,7 +80,7 @@ final class HomeWake {
     if (!interactive.getAsBoolean() || (eventTime > 0 && eventTime <= handledThrough)) return;
     if (pending) {
       if (launchForWake()) cancelWake();
-    } else if (waitingForScreenOn) {
+    } else if (waitingForScreenOn && enabled.getAsBoolean()) {
       openedBeforeScreenOn |= launchForWake();
     } else launch.getAsBoolean();
   }

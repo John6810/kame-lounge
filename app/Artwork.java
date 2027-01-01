@@ -2,6 +2,7 @@ package local.kame.cinema;
 
 import static local.kame.cinema.Home.*;
 
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
@@ -14,11 +15,12 @@ import java.util.*;
 import java.util.concurrent.*;
 
 final class Artwork {
-  private static final int WORKERS = 3;
+  private static final Executor WORKERS = ArtworkReads.readers();
   private static final int MEMORY = 24 * 1024 * 1024;
   private final Home home;
   private final Handler ui = new Handler(Looper.getMainLooper());
-  private final ExecutorService workers = Executors.newFixedThreadPool(WORKERS);
+  private final ArtworkReads<Bitmap> reads =
+      new ArtworkReads<>(WORKERS, ui::post, ui::postDelayed, ui::removeCallbacks, this::complete);
   private final LruCache<String, Bitmap> images =
       new LruCache<String, Bitmap>(MEMORY) {
         protected int sizeOf(String k, Bitmap b) {
@@ -33,12 +35,17 @@ final class Artwork {
   private final LruCache<String, Long> failures = new LruCache<>(64);
 
   private String focus = "";
+  private long nextRetry;
+  private final Runnable retry = () -> {
+    nextRetry = 0;
+    display();
+  };
 
   Artwork(Home home) {
     this.home = home;
     queue =
         new ArtworkQueue<>(
-            WORKERS,
+            ArtworkReads.NORMAL,
             m -> m.art,
             this::request,
             idle -> ui.postDelayed(idle, 500),
@@ -47,11 +54,14 @@ final class Artwork {
   }
 
   void pause() {
+    ui.removeCallbacks(retry);
+    nextRetry = 0;
     queue.pause();
   }
 
   void resume() {
     queue.resume();
+    display();
     home.screen.postInvalidateOnAnimation();
   }
 
@@ -75,7 +85,7 @@ final class Artwork {
   }
 
   void display() {
-    queue.display(visible);
+    queue.display(visible, focus);
   }
 
   void preload(List<Item> items) {
@@ -84,28 +94,35 @@ final class Artwork {
 
   private boolean request(Item m) {
     String key = m.art;
-    if (workers.isShutdown() || home.isFinishing() || home.isDestroyed() || images.get(key) != null)
+    if (home.isFinishing() || home.isDestroyed() || images.get(key) != null)
       return false;
     Long retry = failures.get(key);
-    if (retry != null && retry > SystemClock.uptimeMillis()) return false;
+    if (retry != null && retry > SystemClock.uptimeMillis()) {
+      retryVisible(key, retry);
+      return false;
+    }
+    Context app = home.getApplicationContext();
+    if (reads.start(key, () -> fetch(app, m))) return true;
+    // The physical pool is still full. Do not retain a queued row, only revisit
+    // what is visible when capacity might have returned.
+    retryVisible(key, SystemClock.uptimeMillis() + 2000L);
+    return false;
+  }
 
-    workers.execute(
-        () -> {
-          Bitmap result = null;
-          try {
-            result = fetch(m);
-          } catch (Exception ignored) {
-          }
-          Bitmap bitmap = result;
-          if (!workers.isShutdown()) ui.post(() -> complete(key, bitmap));
-        });
-    return true;
+  private void retryVisible(String key, long at) {
+    if (!queue.isActive() || !visible.containsKey(key) || (nextRetry != 0 && nextRetry <= at))
+      return;
+    nextRetry = at;
+    ui.removeCallbacks(retry);
+    ui.postAtTime(retry, at);
   }
 
   private void complete(String key, Bitmap bitmap) {
-    if (workers.isShutdown() || home.isDestroyed() || home.isFinishing()) return;
+    if (home.isDestroyed() || home.isFinishing()) return;
     if (bitmap == null) {
-      failures.put(key, SystemClock.uptimeMillis() + 30000L);
+      long at = SystemClock.uptimeMillis() + 30000L;
+      failures.put(key, at);
+      retryVisible(key, at);
     } else {
       failures.remove(key);
       images.get(focus);
@@ -117,12 +134,12 @@ final class Artwork {
 
   void shutdownNow() {
     pause();
-    workers.shutdownNow();
+    reads.close();
     ui.removeCallbacksAndMessages(null);
     images.evictAll();
   }
 
-  private Bitmap fetch(Item m) throws Exception {
+  private static Bitmap fetch(Context home, Item m) throws Exception {
     if (m.app) {
       PackageManager pm = home.getPackageManager();
       Drawable d = pm.getApplicationBanner(m.pkg);
@@ -167,7 +184,7 @@ final class Artwork {
             os.write(buf, 0, n);
           }
         }
-        if (!tmp.renameTo(f)) return null;
+        if (Thread.currentThread().isInterrupted() || !tmp.renameTo(f)) return null;
       } finally {
         tmp.delete();
         if (conn != null) conn.disconnect();

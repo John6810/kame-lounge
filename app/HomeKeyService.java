@@ -20,7 +20,8 @@ public final class HomeKeyService extends AccessibilityService {
       new HomeWake(
           this::enabled,
           () -> getSystemService(PowerManager.class).isInteractive(),
-          this::launchHome,
+          () -> launchHome(false),
+          () -> launchHome(true),
           SystemClock::uptimeMillis,
           task -> main.postDelayed(task, 650),
           main::removeCallbacks);
@@ -59,15 +60,18 @@ public final class HomeKeyService extends AccessibilityService {
     wake.openHome(event.getEventTime());
   }
 
-  private boolean launchHome() {
+  private boolean launchHome(boolean wake) {
+    HomeStatus.Attempt attempt = HomeStatus.begin(this, wake);
     try {
       startActivity(
           new Intent(this, Home.class)
               .setAction(Intent.ACTION_MAIN)
               .addCategory(Intent.CATEGORY_HOME)
+              .putExtra(HomeStatus.EXTRA, attempt.token)
               .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
       return true;
     } catch (RuntimeException unavailable) {
+      attempt.finish(false);
       // Keep Google TV usable while the activity is unavailable.
       return false;
     }

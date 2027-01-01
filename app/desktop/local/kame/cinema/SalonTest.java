@@ -160,6 +160,8 @@ public final class SalonTest {
     draw("diagnostic");
     assert h.screen.optionValue(Home.STATUS).equals("À vérifier");
     keys(DOWN);
+    assert h.action == Home.KEEP_PINS && !h.option(Home.KEEP_PINS);
+    keys(DOWN);
     draw("sauvegarde");
     assert h.action == Home.BACKUP;
     keys(DOWN, DOWN);
