@@ -25,6 +25,11 @@ final class ResumeMasks {
     return card.key + "\u241e" + card.season + "\u241e" + card.ep;
   }
 
+  private static String seriesKey(Home.Item card) {
+    // Episode masks always contain two separators, even for an unnumbered title.
+    return "series24:" + encode(card.key);
+  }
+
   private static String encode(String text) {
     return Base64.getUrlEncoder()
         .withoutPadding()
@@ -36,7 +41,8 @@ final class ResumeMasks {
   }
 
   boolean contains(Home.Item item) {
-    return labels.containsKey(key(item));
+    if (labels.isEmpty()) return false;
+    return labels.containsKey(key(item)) || labels.containsKey(seriesKey(item));
   }
 
   int size() {
@@ -50,6 +56,10 @@ final class ResumeMasks {
             card.season.isEmpty() ? "" : "S" + card.season,
             card.ep.isEmpty() ? "" : "Ép. " + card.ep);
     labels.put(key(card), label);
+  }
+
+  void hideSeries(Home.Item card) {
+    labels.put(seriesKey(card), Home.join(card.title, "Série entière"));
   }
 
   List<String> sortedKeys() {

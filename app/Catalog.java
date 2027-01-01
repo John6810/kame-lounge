@@ -80,14 +80,21 @@ final class Catalog {
   private static final String SEP = "\u241f";
   private static final String WAIT = "k23-wait:";
   private static final String CHOICE = "k23-choice:";
+  private static final String CONFIRMED = "k24-choice:";
+
+  private static int tokenEnd(String entry) {
+    String prefix = entry.startsWith(CONFIRMED) ? CONFIRMED : PREFIX;
+    if (!entry.startsWith(prefix)) return -1;
+    int end = entry.indexOf(':', prefix.length());
+    return end > prefix.length() && entry.indexOf(SEP, end) >= 0 ? end : -1;
+  }
 
   // Extract a display name from legacy keys, never display opaque provider values.
   static String entryKey(String entry) {
     if (entry.startsWith(WAIT)) return entry.substring(WAIT.length());
     if (entry.startsWith(CHOICE)) return entry.substring(CHOICE.length());
-    int end = entry.indexOf(':', PREFIX.length());
-    if (entry.startsWith(PREFIX) && end > PREFIX.length() && entry.indexOf(SEP, end) >= 0)
-      return entry.substring(end + 1);
+    int end = tokenEnd(entry);
+    if (end >= 0) return entry.substring(end + 1);
     return entry;
   }
 
@@ -153,7 +160,7 @@ final class Catalog {
 
     // Keep the previous provider identifiers through a refresh with incomplete metadata.
     // Replace each kind when present so episode identifiers cannot accumulate indefinitely.
-    String encode(String key, Set<String> previous) {
+    String encode(String key, Set<String> previous, boolean confirmed) {
       SortedSet<String> ids = new TreeSet<>(byKey.get(key));
       boolean hasProvider = ids.stream().anyMatch(id -> id.startsWith("p"));
       boolean hasContent = ids.stream().anyMatch(id -> id.startsWith("c"));
@@ -161,7 +168,34 @@ final class Catalog {
         if ((!hasProvider && id.startsWith("p")) || (!hasContent && id.startsWith("c")))
           ids.add(id);
       }
-      return PREFIX + String.join(",", ids) + ":" + key;
+      if (ids.isEmpty()) return confirmed ? CHOICE + key : key;
+      return (confirmed ? CONFIRMED : PREFIX) + String.join(",", ids) + ":" + key;
+    }
+
+    // A confirmed dated edition is authoritative even when two remakes share
+    // an app link. An undated one needs positive evidence after a refresh.
+    private String confirmedKey(String key, Set<String> ids, boolean incomplete) {
+      if (!key.endsWith(SEP)) return byKey.containsKey(key) ? key : null;
+      String provider = null, link = null;
+      for (String id : ids) {
+        String match = identities.get(id);
+        if (match == null || match.isEmpty()) continue;
+        if (id.startsWith("l")) link = unique(link, match);
+        else provider = unique(provider, match);
+      }
+      if (provider != null) return provider;
+      if (link != null && link.startsWith(key) && (!incomplete || link.equals(key))) {
+        Set<String> current = byKey.get(link);
+        // A URI reused for a different title cannot outweigh conflicting IDs.
+        for (String field : Arrays.asList("p", "c")) {
+          if (ids.stream().anyMatch(id -> id.startsWith(field))
+              && current.stream().anyMatch(id -> id.startsWith(field))
+              && current.stream().noneMatch(id -> id.startsWith(field) && ids.contains(id)))
+            return null;
+        }
+        return link;
+      }
+      return "".equals(aliases.get(key)) ? "" : null;
     }
 
     String lookup(String key, Set<String> ids, boolean incomplete) {
@@ -203,23 +237,33 @@ final class Catalog {
           String chosen = entryKey(entry);
           if (byKey.containsKey(chosen)) {
             explicit.add(chosen);
-            selected.computeIfAbsent(chosen, k -> new LinkedHashSet<>()).add(entry);
+            Set<String> originals = selected.computeIfAbsent(chosen, k -> new LinkedHashSet<>());
+            if (incomplete) originals.add(entry);
+          } else if (!incomplete && chosen.endsWith(SEP) && aliases.containsKey(titleOf(chosen))) {
+            // Version 2.3 saved only the display key. Never give a missing
+            // undated choice to the next undated homonym without confirmation.
+            pending.add(WAIT + chosen);
+            ambiguous.add(WAIT + chosen);
           } else pending.add(entry);
           continue;
         }
-        int end = entry.indexOf(':', PREFIX.length());
+        int end = tokenEnd(entry);
+        boolean confirmed = end >= 0 && entry.startsWith(CONFIRMED);
         String original = entry;
         Set<String> ids = new HashSet<>();
-        if (entry.startsWith(PREFIX) && end > PREFIX.length() && entry.indexOf(SEP, end) >= 0) {
-          Collections.addAll(ids, entry.substring(PREFIX.length(), end).split(","));
+        if (end >= 0) {
+          int first = confirmed ? CONFIRMED.length() : PREFIX.length();
+          Collections.addAll(ids, entry.substring(first, end).split(","));
           original = entry.substring(end + 1);
         }
-        String key = lookup(original, ids, incomplete);
+        String key =
+            confirmed ? confirmedKey(original, ids, incomplete) : lookup(original, ids, incomplete);
         if (key == null || key.isEmpty()) {
           String held = key != null && ids.isEmpty() && !incomplete ? WAIT + entry : entry;
           pending.add(held);
           if (key != null) ambiguous.add(held);
         } else {
+          if (confirmed) explicit.add(key);
           Set<String> values = selected.computeIfAbsent(key, k -> new LinkedHashSet<>());
           if (incomplete) values.add(entry);
           else values.addAll(ids);
@@ -228,8 +272,7 @@ final class Catalog {
       // A failing query must not rewrite another provider's saved identities.
       if (!incomplete)
         selected.replaceAll(
-            (key, ids) ->
-                Collections.singleton(explicit.contains(key) ? CHOICE + key : encode(key, ids)));
+            (key, ids) -> Collections.singleton(encode(key, ids, explicit.contains(key))));
       return new Selection(this, selected, pending, ambiguous);
     }
   }
@@ -262,7 +305,7 @@ final class Catalog {
       if (!index.byKey.containsKey(key)) return this;
       Map<String, Set<String>> next = new LinkedHashMap<>(selected);
       if (next.remove(key) == null)
-        next.put(key, Collections.singleton(index.encode(key, Collections.emptySet())));
+        next.put(key, Collections.singleton(index.encode(key, Collections.emptySet(), false)));
       return new Selection(index, next, pending, undecided);
     }
 
@@ -281,7 +324,8 @@ final class Catalog {
       waiting.remove(entry);
       conflicts.remove(entry);
       Map<String, Set<String>> next = new LinkedHashMap<>(selected);
-      if (chosen != null) next.put(chosen, Collections.singleton(CHOICE + chosen));
+      if (chosen != null)
+        next.put(chosen, Collections.singleton(index.encode(chosen, Collections.emptySet(), true)));
       return new Selection(index, next, waiting, conflicts);
     }
   }

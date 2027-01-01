@@ -78,6 +78,7 @@ public class RemoteTest {
   }
 
   static void draw(String name) throws Exception {
+    android.os.SystemClock.advanceFrame();
     Canvas frame = new Canvas();
     h.screen.onDraw(frame);
     frame.dispose();
@@ -168,7 +169,7 @@ public class RemoteTest {
     draw("profils");
     keys(DOWN, OK);
     assert h.page == 0 && h.profile == 1 && h.layout.pins.isEmpty() && h.layout.hidden.isEmpty();
-    assert h.saved().isEmpty() && h.option(6);
+    assert h.saved().isEmpty() && h.option(Home.WAKE);
     keys(MENU);
     assert h.saved().size() == 1;
     keys(MENU);
@@ -176,7 +177,8 @@ public class RemoteTest {
     h.go(8);
     keys(DOWN, DOWN, OK);
     assert !h.option(2);
-    keys(DOWN, DOWN, DOWN, DOWN, OK);
+    for (int i = 2; i < Home.WAKE; i++) keys(DOWN);
+    keys(OK);
     assert !h.global.getBoolean("homeOnWake", true) && !h.prefs.contains("homeOnWake");
     keys(OK);
     h.go(5);
@@ -186,7 +188,7 @@ public class RemoteTest {
     assert h.profile == 1 && !h.option(2) && h.order("recent").contains("com.demo.c");
     h.go(8);
     keys(OK, UP, OK);
-    assert h.page == 0 && h.profile == 0 && h.option(2) && h.option(6);
+    assert h.page == 0 && h.profile == 0 && h.option(2) && h.option(Home.WAKE);
     assert h.order("recent").isEmpty() && h.saved().size() == 1;
     assert h.layout.pins.size() == 2 && h.layout.hidden.contains(HomeLayout.Shelf.PICKS);
     assert h.layout.order.get(2) == HomeLayout.Shelf.PINS;

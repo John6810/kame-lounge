@@ -151,6 +151,42 @@ public final class CatalogTest {
     }
   }
 
+  static void confirmedEditions() {
+    Catalog.Source old = row("atlas", 0, "", "app", "demo:first", -1, 0, 0);
+    Catalog.Source remake = row("atlas", 0, "2024", "app", "demo:second", -1, 0, 0);
+    old.providerId = "opaque-original";
+    remake.providerId = "opaque-remake";
+    Catalog.Selection pending = refresh(set("atlas"), old, remake);
+    String key = old.key;
+    String legacy = "k23-choice:" + key;
+    Catalog.Index snapshot = new Catalog.Index(Arrays.asList(old, remake));
+    check(snapshot.resolve(set(legacy), true).stored.equals(set(legacy)), "partial legacy choice");
+    Catalog.Selection manual = pending.review(pending.pending.iterator().next(), key);
+    check(snapshot.resolve(set(legacy)).stored.equals(manual.stored), "upgrade visible v23 choice");
+    String entry = manual.stored.iterator().next();
+    check(!entry.contains(old.providerId) && !entry.contains(old.link), "private manual choice");
+    check(
+        Catalog.titleOf(entry).equals("atlas") && Catalog.yearOf(entry).isEmpty(), "review title");
+    old.year = "1980";
+    old.link = "demo:changed";
+    Catalog.Source third = row("atlas", 0, "", "app", "demo:first", -1, 0, 0);
+    third.providerId = "opaque-third";
+    Catalog.Selection dated = refresh(manual.stored, remake, old, third);
+    check(dated.keys.equals(set(old.key)), "confirmed provider across year correction");
+    check(Catalog.yearOf(dated.stored.iterator().next()).equals("1980"), "confirmed year");
+    check(refresh(manual.stored, third, remake).keys.isEmpty(), "never reuse another edition URI");
+    check(refresh(dated.stored, remake, third).missing == 1, "dated confirmation stays missing");
+    Catalog.Selection wait = refresh(set(legacy), old, remake);
+    check(wait.ambiguous == 1, "missing undated legacy edition needs confirmation");
+    check(refresh(wait.stored, old, remake, third).keys.isEmpty(), "hold missing legacy edition");
+    remake.providerId = old.providerId;
+    check(
+        refresh(dated.stored, old, remake).keys.equals(set(old.key)),
+        "explicit year wins collision");
+    check(refresh(manual.stored, old, remake).keys.isEmpty(), "ambiguous provider stays pending");
+    check(refresh(dated.stored, remake).keys.isEmpty(), "do not follow a reused ID to a remake");
+  }
+
   public static void main(String[] args) {
     Catalog.Source film = row("atlas", 0, "1980", "a", "1", -1, 0, 0);
     Catalog.Source remake = row("atlas", 0, "2024", "b", "2", -1, 0, 0);
@@ -192,6 +228,7 @@ public final class CatalogTest {
     partial();
     incompleteAndRotating();
     episodes();
+    confirmedEditions();
     System.out.println("CatalogTest OK (200 permutations, favorites and provider changes)");
   }
 }

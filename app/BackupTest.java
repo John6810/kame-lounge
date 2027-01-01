@@ -26,6 +26,16 @@ public final class BackupTest {
       vault.remove(name);
     }
 
+    public void move(String from, String to) throws IOException {
+      if (to.equals(fail)) throw new IOException("Renommage impossible");
+      vault.put(to, get(from));
+      vault.remove(from);
+    }
+
+    public void copy(String from, String to) throws IOException {
+      put(to, get(from));
+    }
+
     public boolean exists(String name) {
       return vault.containsKey(name);
     }
@@ -132,7 +142,7 @@ public final class BackupTest {
     rejected(() -> store.restore(Arrays.copyOf(initial, initial.length - 2)));
     rejected(() -> store.restore(Arrays.copyOf(initial, initial.length + 1)));
     rejected(() -> BackupStore.read(new ByteArrayInputStream(new byte[BackupStore.LIMIT + 1])));
-    invalid[5] = 2;
+    invalid[5] = 3;
     rejected(() -> BackupStore.decode(invalid));
     for (Object[] field :
         new Object[][] {
@@ -140,6 +150,7 @@ public final class BackupTest {
           {"profile22", 4},
           {"large", "oui"},
           {"theme", "purple"},
+          {"landing24", "bad"},
           {"name1", "Commun"},
           {"pins22", "malformed"},
           {"rows22", "-NO_SUCH_SHELF"},
@@ -181,5 +192,241 @@ public final class BackupTest {
     assert original.slots.equals(store.capture().slots) && !files.exists(BackupStore.PENDING);
     System.out.println(
         "BackupTest OK (4 profils, validation, échec de commit, annulation et reprise)");
+    profilesAndHistory();
+    journalAndRotation();
+    limitsAndLegacy();
+    privateFiles();
+  }
+
+  static class Fixture {
+    final Memory files = new Memory();
+    final SharedPreferences[] prefs = new SharedPreferences[HomeLayout.PROFILES];
+    final BackupStore store = new BackupStore(files, prefs);
+
+    Fixture() {
+      Activity context = new Activity();
+      for (int i = 0; i < prefs.length; i++) {
+        prefs[i] = context.getSharedPreferences(HomeLayout.file(i), 0);
+        prefs[i]
+            .edit()
+            .clear()
+            .putString("theme", "gold")
+            .putString("landing24", "last")
+            .putString("recent", "demo.private" + i)
+            .putStringSet("list22", Collections.singleton("titre " + i))
+            .putStringSet("sources24", Collections.singleton("source " + i))
+            .putStringSet("anime24", Collections.singleton("anime " + i))
+            .putStringSet("hiddenResume23", Collections.singleton("c2VyaWU.ZXBpc29kZQ"))
+            .apply();
+      }
+      prefs[0]
+          .edit()
+          .putInt("profile22", 3)
+          .putString("name1", "Étoile")
+          .putBoolean("homeOnWake", true)
+          .putStringSet("together24", Collections.singleton("tous"))
+          .apply();
+    }
+  }
+
+  static void profilesAndHistory() throws IOException {
+    Fixture f = new Fixture();
+    BackupStore.Snapshot full = f.store.capture();
+    assert BackupStore.decode(BackupStore.encode(full)).slots.equals(full.slots);
+    BackupStore.Snapshot wrong = f.store.capture();
+    wrong.slots.get(1).put("together24", Collections.singleton("interdit"));
+    rejected(() -> BackupStore.encode(wrong));
+    BackupStore.Snapshot light =
+        BackupStore.decode(BackupStore.encode(f.store.capture(BackupStore.ALL, true)));
+    assert light.light && light.scope == BackupStore.ALL;
+    for (Map<String, Object> slot : light.slots) {
+      for (String name : Arrays.asList("recent", "hiddenResume23", "sources24", "anime24")) {
+        assert !slot.containsKey(name);
+      }
+    }
+    for (int n = 0; n < HomeLayout.PROFILES; n++) {
+      BackupStore.Snapshot single =
+          BackupStore.decode(BackupStore.encode(f.store.capture(n, true)));
+      assert single.light && single.scope == n;
+      for (int i = 0; i < HomeLayout.PROFILES; i++) {
+        Map<String, Object> slot = single.slots.get(i);
+        if (i != n) assert slot.isEmpty();
+        else
+          assert slot.keySet().equals(new HashSet<>(Arrays.asList("theme", "landing24", "list22")));
+      }
+      single.slots.get(n).put("recent", "demo.private");
+      rejected(() -> BackupStore.encode(single));
+    }
+    BackupStore.Snapshot single = f.store.capture(1, true);
+    rejected(() -> single.select(2, 1));
+    rejected(() -> single.select(1, 4));
+    f.store.restore(single.select(1, 0), false);
+    Map<String, Object> common = f.store.capture().slots.get(0);
+    assert common.get("list22").equals(Collections.singleton("titre 1"));
+    assert common.get("recent").equals("demo.private0");
+    assert common.get("anime24").equals(Collections.singleton("anime 0"));
+    assert common.get("together24").equals(Collections.singleton("tous"));
+    assert common.get("name1").equals("Étoile");
+    assert common.get("homeOnWake").equals(true) && common.get("profile22").equals(3);
+    assert f.store.capture().slots.subList(1, 4).equals(full.slots.subList(1, 4));
+    f.prefs[2].edit().putString("theme", "rose").apply();
+    f.prefs[0].edit().putString("recent", "demo.changed").putBoolean("homeOnWake", false).apply();
+    f.store.restore(f.files.get(BackupStore.UNDO));
+    common = f.store.capture().slots.get(0);
+    assert common.get("list22").equals(Collections.singleton("titre 0"));
+    assert common.get("recent").equals("demo.changed") && common.get("homeOnWake").equals(false);
+    assert f.prefs[2].getString("theme", "").equals("rose");
+    f.store.restore(full.select(0, 3), false);
+    assert f.prefs[3].getString("recent", "").equals("demo.private0");
+    assert !f.prefs[3].contains("name1") && !f.prefs[3].contains("homeOnWake");
+    assert !f.prefs[3].contains("together24");
+    System.out.println(
+        "BackupTest 2.4 OK (export allégé, confidentialité, restauration et annulation ciblées)");
+  }
+
+  static void journalAndRotation() throws IOException {
+    Fixture f = new Fixture();
+    f.store.saveQuick();
+    byte[] gold = f.files.get(BackupStore.QUICK);
+    f.prefs[1].edit().putString("theme", "mint").apply();
+    f.store.saveQuick();
+    byte[] mint = f.files.get(BackupStore.SECOND);
+    assert Arrays.equals(gold, f.files.get(BackupStore.QUICK));
+    f.files.fail = BackupStore.QUICK;
+    rejected(() -> f.store.saveQuick());
+    assert Arrays.equals(gold, f.files.get(BackupStore.QUICK));
+    assert Arrays.equals(mint, f.files.get(BackupStore.SECOND));
+    f.files.fail = null;
+    f.prefs[1].edit().putString("theme", "ice").apply();
+    f.store.saveQuick();
+    assert Arrays.equals(mint, f.files.get(BackupStore.SECOND));
+    byte[] broken = Arrays.copyOf(mint, mint.length - 1);
+    f.files.put(BackupStore.QUICK, broken);
+    assert f.store.date(BackupStore.QUICK) < 0;
+    f.store.saveQuick();
+    assert f.store.date(BackupStore.QUICK) > 0;
+    assert Arrays.equals(mint, f.files.get(BackupStore.SECOND));
+    f.store.restore(gold);
+    byte[] undo = f.files.get(BackupStore.UNDO);
+    f.files.fail = BackupStore.UNDO;
+    rejected(() -> f.store.restore(mint));
+    assert Arrays.equals(undo, f.files.get(BackupStore.UNDO))
+        && !f.files.exists(BackupStore.PENDING);
+    assert f.prefs[1].getString("theme", "").equals("gold");
+    f.files.fail = null;
+    f.files.put(BackupStore.PENDING, gold);
+    rejected(() -> f.store.quarantine());
+    assert f.files.exists(BackupStore.PENDING);
+    f.files.put(BackupStore.PENDING, broken);
+    try {
+      f.store.recover();
+      throw new AssertionError();
+    } catch (BackupStore.BadJournal expected) {
+    }
+    rejected(() -> f.store.restore(mint));
+    rejected(() -> f.store.restore(f.store.capture(1, true), true));
+    assert f.files.exists(BackupStore.PENDING);
+    f.files.fail = BackupStore.DAMAGED;
+    rejected(() -> f.store.restore(BackupStore.decode(mint), true));
+    assert f.files.exists(BackupStore.PENDING);
+    f.files.fail = BackupStore.PENDING;
+    rejected(() -> f.store.restore(BackupStore.decode(mint), true));
+    assert Arrays.equals(f.files.get(BackupStore.PENDING), broken);
+    assert Arrays.equals(f.files.get(BackupStore.UNDO), undo);
+    f.files.fail = null;
+    f.store.restore(BackupStore.decode(mint), true);
+    assert Arrays.equals(f.files.get(BackupStore.DAMAGED), broken);
+    assert !f.files.exists(BackupStore.PENDING);
+    assert f.prefs[1].getString("theme", "").equals("mint");
+    assert Backup.placeholder("com.android.documentsui/.PlaceholderActivity");
+    assert !Backup.placeholder("com.android.documentsui/.DocumentsActivity");
+    System.out.println(
+        "BackupTest 2.4 OK (rotation, échec de publication, journal isolé, sélecteur factice)");
+  }
+
+  // Independent v1 fixture in the exact order used by 2.3.
+  static byte[] legacy() throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(bytes);
+    out.writeInt(0x4b414d45);
+    out.writeShort(1);
+    out.writeLong(123456L);
+    out.writeByte(4);
+    for (int i = 0; i < 4; i++) {
+      out.writeByte(2);
+      out.writeUTF("list22");
+      out.writeByte(4);
+      out.writeShort(1);
+      out.writeUTF("ancien titre " + i);
+      out.writeUTF("rows22");
+      out.writeByte(3);
+      out.writeUTF("PINS,RESUME,NEXT,-PICKS,LIST,ALL,FAVORITES");
+    }
+    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+    crc.update(bytes.toByteArray());
+    out.writeInt((int) crc.getValue());
+    return bytes.toByteArray();
+  }
+
+  static void limitsAndLegacy() throws IOException {
+    Fixture f = new Fixture();
+    f.store.restore(legacy());
+    assert f.prefs[3].getStringSet("list22", null).equals(Collections.singleton("ancien titre 3"));
+    assert f.prefs[1].getString("landing24", "").equals("last");
+    assert f.prefs[0].getStringSet("together24", null).equals(Collections.singleton("tous"));
+    f.prefs[1].edit().putString("landing24", "first").apply();
+    f.store.restore(f.files.get(BackupStore.UNDO));
+    assert f.prefs[1].getString("landing24", "").equals("first");
+    Set<String> entries = new TreeSet<>();
+    for (int i = 0; i < 4096; i++) entries.add("titre " + i);
+    assert BackupStore.fits(entries);
+    entries.add("nouveau");
+    assert !BackupStore.fits(entries);
+    f.prefs[3].edit().putStringSet("list22", entries).apply();
+    try {
+      f.store.saveQuick();
+      throw new AssertionError();
+    } catch (BackupStore.Limit expected) {
+      assert expected.getMessage().contains("Profil 3");
+    }
+    f.store.restore(BackupStore.decode(legacy()).select(0, 1), false);
+    assert f.prefs[3].getStringSet("list22", null).size() == 4097;
+    String wide = String.join("", Collections.nCopies(21845, "€"));
+    assert BackupStore.fits(Collections.singleton(wide));
+    assert !BackupStore.fits(Collections.singleton(wide + "!"));
+    Set<String> tooBig = new TreeSet<>();
+    for (int i = 0; i < 33; i++) tooBig.add(i + wide.substring(1));
+    f.prefs[3].edit().putStringSet("list22", tooBig).apply();
+    rejected(() -> f.store.saveQuick());
+    System.out.println("BackupTest 2.4 OK (v1, limites UTF, 4 096 entrées, 2 Mio et isolation)");
+  }
+
+  static void privateFiles() throws IOException {
+    File output = new File("checks-donnees");
+    java.nio.file.Files.createDirectories(output.toPath());
+    File dir = java.nio.file.Files.createTempDirectory(output.toPath(), "sauvegarde-").toFile();
+    Backup.PrivateFiles files = new Backup.PrivateFiles(dir);
+    Fixture fixture = new Fixture();
+    BackupStore store = new BackupStore(files, fixture.prefs);
+    try {
+      byte[] old = legacy();
+      java.nio.file.Files.write(new File(files.file(BackupStore.QUICK) + ".bak").toPath(), old);
+      assert files.exists(BackupStore.QUICK) && Arrays.equals(old, files.get(BackupStore.QUICK));
+      store.saveQuick();
+      byte[] original = files.get(BackupStore.SECOND);
+      store.restore(old);
+      store.restore(files.get(BackupStore.UNDO));
+      assert store.capture().slots.equals(BackupStore.decode(original).slots);
+      byte[] corrupt = Arrays.copyOf(old, old.length - 1);
+      files.put(BackupStore.PENDING, corrupt);
+      store.restore(BackupStore.decode(original), true);
+      assert Arrays.equals(corrupt, files.get(BackupStore.DAMAGED));
+      assert !files.exists(BackupStore.PENDING);
+    } finally {
+      for (File file : Objects.requireNonNull(dir.listFiles()))
+        java.nio.file.Files.delete(file.toPath());
+      java.nio.file.Files.delete(dir.toPath());
+    }
+    System.out.println("BackupTest 2.4 OK (fichiers PC, .bak 2.3 et remplacement atomique)");
   }
 }

@@ -1,45 +1,39 @@
-# KAME Cinémathèque 2.3
+# KAME Cinémathèque 2.4
 
-Android TV 8 et versions suivantes · `local.kame.cinema` · Version 2.3
+Android TV 8 et versions suivantes · `local.kame.cinema` · Version 2.4
 
-## Utilisation à la télécommande
+[Galerie de 39 aperçus PC](Galerie-KAME-2.4.html) · [Résultats des 14 suites](Tests-V2.4.txt)
 
-| Je veux… | Touches ou menu |
+## Télécommande
+
+| Pour… | Commande |
 |---|---|
-| Changer de profil | Depuis les cartes de l’accueil, Retour puis Haut. Gauche et droite sélectionnent, OK confirme et Retour annule. Le repère près de l’heure correspond au profil actif. Les réglages permettent toujours de renommer les profils personnels. |
-| Agrandir le visuel | Réglages → Mode cinéma. Le film ou la série occupe le bandeau, avec une seule rangée visible et un résumé accessible dans la fiche. Haut et bas permettent toujours de changer de rangée. |
-| Changer la couleur | Réglages → Couleur du profil. Appuis sur OK pour passer entre Or, Glacier, Menthe et Rose. |
-| Personnaliser les suggestions | Réglages → Pour toi d’après. « Ma liste » utilise les genres de ce profil. « Liste + TV » tient aussi compte de la reprise partagée. |
-| Ouvrir directement un titre | Touche Lecture ou Lecture/Pause sur une carte média ou dans la fiche. La plateforme décide si le lien peut démarrer la lecture, ouvrir une fiche ou seulement ouvrir l’application. OK sur une carte conserve l’accès à la fiche. |
-| Masquer une reprise | Dans Reprendre ou Animes en cours, maintenir OK puis choisir Masquer. Pour annuler, Réglages → Reprises masquées, puis choisir un élément ou Tout réafficher. Le masquage reste local et ne supprime aucun historique. |
-| Choisir un épisode | Ouvrir la fiche et utiliser gauche et droite. Si la source choisie disparaît, KAME ferme la fiche et prévient avant toute nouvelle sélection. |
-| Gérer Ma liste | Menu sur une carte ou bouton dans la fiche. Un ajout conserve la fiche ouverte. Pour les anciennes éditions incertaines, passer par À identifier dans Ma liste ou Réglages → Ma liste · À identifier. Choisir le titre, son édition puis confirmer. Le retrait demande aussi confirmation. |
-| Trouver un titre | Recherche ignore les accents et la ponctuation. « PSYCHO PASS » trouve « Psycho-Pass ». La requête et le nombre de résultats sont exposés à l’accessibilité après une courte pause. |
-| Épingler une entrée ou une application | Appui long sur OK ou Menu, puis Épingler. Gérer les épingles dans Réglages permet de changer l’ordre. OK valide un déplacement et Retour l’annule. Une entrée absente peut être retirée ou réassociée à une entrée détectée après confirmation. |
-| Modifier les rangées | Réglages → Rangées de l’accueil. Gauche et droite déplacent, OK masque ou affiche. La remise à zéro de l’ordre garde les épingles. |
-| Déplacer une application favorite | Dans Favoris, maintenir OK, puis Déplacer. Gauche et droite déplacent, OK enregistre et Retour annule. |
-| Vérifier le retour automatique | Réglages → Service du bouton Home. Vérifier séparément le service d’accessibilité et l’option commune Toujours afficher KAME au réveil. OK ouvre les réglages Android d’accessibilité. |
+| Choisir un profil | Depuis les cartes de l’accueil, Retour puis Haut. Gauche et droite sélectionnent, OK confirme. |
+| Changer la destination de Home | Réglages → Entrées et Home → Position au retour Home. OK fait défiler les trois choix. |
+| Retrouver la série en cours | « Reprendre » sélectionne la première carte de cette rangée. En son absence, KAME revient à la première rangée visible. Ce choix est initialement actif sur Commun. |
+| Garder sa place | « Dernière tuile » conserve la position durant la session. C’est le choix initial des profils personnels. « En haut » sélectionne la première carte de la première rangée disponible. |
+| Personnaliser l’accueil | Réglages → Personnalisation. Gauche et droite changent de section. Haut et bas parcourent les options. Les réglages de rangées, de taille de texte, d’animation, du menu, de format d’affiches, du mode cinéma et du thème sont propres au profil. |
+| Utiliser le mode cinéma | La flèche du bas signale la prochaine rangée disponible. Le bandeau privilégie la vignette horizontale fournie par la plateforme. L’affiche verticale seule reste entière dans le bandeau. |
+| Choisir une plateforme | OK sur une carte ouvre sa fiche. Gauche et droite changent de source ou d’épisode. Après un choix explicite puis l’ouverture de la fiche dans une application, KAME mémorise la plateforme par série et par profil. La préférence ne doit pas substituer un autre épisode ni supprimer une reprise. Un filtre de recherche explicite reste prioritaire. |
+| Lancer le titre affiché | Lecture ou Lecture/Pause. La destination dépend des liens publiés. Selon l’application, cela peut ouvrir une fiche ou le lecteur. |
+| Ajouter à sa liste personnelle | Menu sur une carte média ou bouton dédié dans la fiche. Pour les anciennes éditions incertaines, passer par Réglages → Médiathèque → Ma liste · À identifier. |
+| Organiser une soirée | Fiche → Soirée à deux · Classement anime → Ajouter à Soirée à deux. Refaire le parcours pour retirer le titre. Cette sélection commune est visible depuis les quatre profils dans Ma liste et sur l’accueil lorsque la rangée Ma liste est activée. Elle ne fusionne pas les listes personnelles. |
+| Corriger un classement | Dans les mêmes options, sélectionner Classer comme anime. Oui et Non forcent un choix local. Auto revient au classement du catalogue. |
+| Masquer une reprise | Maintenir OK sur la reprise et aller à droite. Choisir cet épisode ou la série pour les contenus épisodiques. Retour comme prochaine touche annule le masquage pendant 6,5 secondes. Ensuite, passer par Réglages → Médiathèque → Reprises masquées. Les historiques des plateformes ne sont pas modifiés. |
+| Rechercher | Haut depuis la première ligne ou Bas depuis la dernière ligne du clavier donne accès aux résultats disponibles. Retour depuis les résultats ramène au clavier. « COEUR » trouve « Cœur ». |
+| Filtrer | Menu sur le clavier ou bouton Filtres. Gauche et droite parcourent plateforme, genre, année ou durée sur la ligne sélectionnée. Valider Afficher les résultats. Retour annule les changements en attente. Après Réinitialiser, valider Afficher les résultats. Les filtres sont remis à zéro au changement de profil. |
+| Déplacer un favori | Maintenir OK sur une application favorite, choisir Déplacer, puis gauche ou droite. OK enregistre et Retour annule. Le rafraîchissement du catalogue attend la fin de la modification si l’application est toujours présente. |
+| Gérer les épingles | Maintenir OK sur une application ou une entrée, puis choisir Épingler. Réglages → Entrées et Home permet de déplacer ou de réassocier une épingle, même si sa source est momentanément absente. |
+| Vérifier le fonctionnement | Réglages → Système → Diagnostic KAME. Il affiche l’état du service, le retour au réveil, les entrées détectées, le nombre de titres et le cache d’images en mémoire. |
 
-## Valeurs initiales et mise à jour
+## Sauvegardes et compatibilité
 
-La présentation classique et la couleur Or sont les valeurs par défaut. Les réglages de la 2.2.1, le profil actif, l’ordre des rangées, les favoris, les épingles et l’option de réveil sont relus dans les mêmes fichiers privés. Par défaut, Commun tient compte des reprises partagées pour les suggestions, les trois profils personnels se basent sur Ma liste. Les comptes des plateformes, les titres disponibles et le suivi Android TV restent partagés. Ces profils ne sont pas un contrôle parental.
+Le menu **Réglages → Système → Sauvegarde et restauration** propose deux copies privées datées. Chaque sauvegarde manuelle remplace la plus ancienne une fois l’écriture vérifiée. Elles disparaissent en cas de désinstallation ou d’effacement des données. Une restauration individuelle permet de choisir le profil à reprendre et le profil de destination. Les options communes, les noms et la liste Soirée à deux restent en place lors d’une restauration individuelle. L’annulation reprend le périmètre de la dernière restauration.
 
-Les entrées de Ma liste utilisent toujours `list22`. Les anciens titres devenus ambigus restent en attente jusqu’au choix explicite de la bonne édition. La V2.3 ajoute les marqueurs `k23-wait` et `k23-choice`. Une version antérieure ne connaît pas ces marqueurs. Pour les titres portant le même nom et des métadonnées identiques, la précision dépend des identifiants fournis par les applications.
+Le lecteur prend en charge les copies V2.3. Le format V2.4 ajoute les choix de destination Home, les plateformes par série, les corrections de classement et la liste commune. Les confirmations d’édition peuvent employer la nouvelle clé `k24-choice`. Une version antérieure ne connaît pas ces nouvelles données. Conserver une copie V2.3 si un retour à cette version est envisagé.
 
-## Réveil, entrées TV et affiches
+L’export fichier est **non chiffré**. Le mode complet inclut les quatre profils et l’historique local, dont les applications récentes et les titres masqués. Les exports allégés excluent cet historique, les préférences de plateforme et les corrections de classement. L’export du profil actif seul est allégé et exclut le nom et les données communes. Conserver les fichiers dans un emplacement privé. Les limites sont de 4 096 valeurs par liste et de 2 Mio pour le fichier entier.
 
-La détection HDMI dispose de sa propre file de travail. À la reprise, une ancienne entrée reste inactivable jusqu’à confirmation de son identifiant. La détection utilise les événements Android et des lectures à la reprise puis à 1,5, 4,5, 10, 20 et 35 secondes. Une erreur à la dernière lecture déclenche une nouvelle tentative après 2 secondes. Si le service ne répond jamais, un délai supplémentaire de 8 secondes fait sortir du mode Détection. Une erreur persistante affiche Indisponible et propose Réessayer.
-
-Une absence confirmée masque la carte sur l’accueil à la fin de la détection. Le gestionnaire garde son emplacement et le dernier nom connu par profil. Le nom seul ne suffit pas pour réassocier une entrée. Le gestionnaire ne commande ni l’allumage ni la commutation HDMI.
-
-Les fiches distinguent l’origine de l’affiche et l’application chargée de la lecture. Une image peut être empruntée à une autre source du même titre avec les contrôles d’origine de cette source. Les lectures réseau et les plateformes ne sont pas sollicitées par les tests PC.
-
-## Sauvegarde et restauration
-
-Réglages → Sauvegarde et restauration propose une copie privée sur la TV, sa restauration, l’annulation de la dernière restauration et l’export ou l’import d’un fichier `.kame` si le système dispose d’un sélecteur. La copie privée remplace la précédente après confirmation. Elle est supprimée avec les données de l’application.
-
-La restauration concerne les **quatre profils** et l’option commune du réveil. Un aperçu précède la confirmation. KAME conserve une copie d’annulation et un journal de récupération en cas d’interruption. Si la récupération demande de libérer de l’espace, utiliser les réglages Android puis réessayer avec OK.
-
-Le format v1 vérifie le type des données et leur intégrité, avec une limite de 2 Mio et 4 096 valeurs par liste. Le fichier exporté est **non chiffré**. Le conserver dans un emplacement privé. Il peut contenir des noms de profils, titres, listes, réglages et raccourcis. Les comptes, mots de passe, données de lecture des plateformes, permissions et affiches sont exclus.
+Si Android propose un sélecteur factice, absent ou annulé, KAME oriente vers les copies internes. L’accès à un fichier externe dépend d’un sélecteur fonctionnel. Un export est relu avant confirmation. En cas d’interruption, les options de récupération permettent de réessayer et, si le journal est illisible, de l’isoler après confirmation ou de choisir une copie complète vérifiée.
 
 [Compilation et versions](../docs/versions.md)

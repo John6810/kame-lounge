@@ -25,6 +25,7 @@ final class PinPanel {
   private final HomeLayout owner;
   private final List<String> order;
   private final Map<String, Item> candidates = new LinkedHashMap<>();
+  private final Set<String> invalidated = new HashSet<>();
   private Mode mode = Mode.LIST;
   private int index, action, original, source, answer;
 
@@ -52,10 +53,22 @@ final class PinPanel {
   }
 
   private String status(String id) {
+    if (candidates.containsKey(id) && invalidated.contains(id))
+      return "Entrée modifiée · Retour pour actualiser";
     Item item = available(id);
     if (item != null) return item.app ? "Application" : item.extra;
     if (id.startsWith("input:") && home.inputsSettling) return "Détection…";
     return "Indisponible";
+  }
+
+  // Reusing an identifier and label after a removal must not silently validate
+  // the old confirmation. Keep the existing list stable until it is reopened.
+  void inputsChanged() {
+    for (String id : candidates.keySet()) {
+      Item item = available(id);
+      if (item == null || !home.confirmedInput(item) || !item.title.equals(title(id)))
+        invalidated.add(id);
+    }
   }
 
   private List<String> actions() {
@@ -102,6 +115,7 @@ final class PinPanel {
     } else if (choice.equals(ASSOCIATE)) {
       // Freeze the choices, so a hotplug event cannot silently change the target of OK.
       candidates.clear();
+      invalidated.clear();
       for (Item item : home.inputs) {
         String id = home.identity(item);
         if (item.state >= 0 && !owner.pins.contains(id)) candidates.put(id, item);
@@ -135,7 +149,8 @@ final class PinPanel {
     } else {
       String id = replacement();
       Item actual = available(id);
-      if (actual == null
+      if (invalidated.contains(id)
+          || actual == null
           || !home.confirmedInput(actual)
           || !actual.title.equals(title(id))
           || !owner.replacePin(selected(), id, actual.title)) {

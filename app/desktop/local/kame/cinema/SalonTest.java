@@ -106,7 +106,7 @@ public final class SalonTest {
     keys(BACK);
     assert h.quickProfile == -1 && h.zone == 0 && h.item() == four && h.profile == 0;
     keys(BACK, UP, RIGHT, RIGHT, OK);
-    assert h.profile == 2 && h.page == 0 && h.theme.equals("mint") && h.option(6);
+    assert h.profile == 2 && h.page == 0 && h.theme.equals("mint") && h.option(Home.WAKE);
     setting(Home.CINEMA);
     keys(OK);
     assert h.cinema;
@@ -155,7 +155,7 @@ public final class SalonTest {
     assert h.review.active();
     keys(BACK, DOWN, OK);
     assert h.pinPanel != null;
-    keys(BACK, DOWN);
+    keys(BACK, DOWN, DOWN, DOWN);
     assert h.pinPanel == null && h.action == Home.STATUS;
     draw("diagnostic");
     assert h.screen.optionValue(Home.STATUS).equals("À vérifier");
@@ -171,7 +171,7 @@ public final class SalonTest {
     assert h.profile == 2 && h.page == 0;
     h.global.edit().putInt("profile22", 0).apply();
     h.afterRestore();
-    assert h.profile == 0 && h.item() == four && h.option(6);
+    assert h.profile == 0 && h.item() == four && h.option(Home.WAKE);
     keys(OK);
     draw("fiche-23");
   }

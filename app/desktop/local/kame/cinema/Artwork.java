@@ -6,19 +6,34 @@ import android.graphics.Bitmap;
 final class Artwork {
   Artwork(Home home) {}
 
+  String status() {
+    return "Simulation PC";
+  }
+
   final java.util.Map<String, Bitmap> fixtures = new java.util.HashMap<>();
 
   Bitmap get(String key) {
     return fixtures.get(key);
   }
 
-  void begin(Home.Item item) {}
+  final java.util.Set<String> visible = new java.util.LinkedHashSet<>();
+  final java.util.Set<String> idle = new java.util.LinkedHashSet<>();
 
-  void warm(Home.Item item) {}
+  void begin(Home.Item item) {
+    visible.clear();
+    idle.clear();
+    warm(item);
+  }
+
+  void warm(Home.Item item) {
+    if (item != null && !item.art.isEmpty()) visible.add(item.art);
+  }
 
   void display() {}
 
-  void preload(java.util.List<Home.Item> items) {}
+  void preload(java.util.List<Home.Item> items) {
+    for (Home.Item item : items) if (!visible.contains(item.art)) idle.add(item.art);
+  }
 
   void pause() {}
 

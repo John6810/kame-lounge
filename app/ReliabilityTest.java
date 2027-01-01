@@ -23,26 +23,38 @@ public final class ReliabilityTest {
   }
 
   private boolean enabled = true, interactive;
+  private boolean available = true;
+  private long now = 100;
   private int launches;
   private final Timer timer = new Timer();
   private final HomeWake wake =
       new HomeWake(
-          () -> enabled, () -> interactive, () -> launches++, timer::schedule, timer::cancel);
+          () -> enabled,
+          () -> interactive,
+          () -> {
+            if (!available) return false;
+            launches++;
+            return true;
+          },
+          () -> now,
+          timer::schedule,
+          timer::cancel);
 
   private void wakeSequence() {
     wake.screen(true);
     wake.screen(false);
     assert timer.task == null;
-    wake.openHome(); // late Google TV event
+    wake.openHome(now); // late Google TV event
     timer.fire();
     assert launches == 0;
     interactive = true;
     wake.screen(true);
+    now += 650;
     timer.fire();
     assert launches == 1;
 
     wake.screen(true);
-    wake.openHome(); // Google TV before the delay expires
+    wake.openHome(++now); // Google TV before the delay expires
     assert timer.task == null;
     timer.fire();
     assert launches == 2;
@@ -58,8 +70,52 @@ public final class ReliabilityTest {
     assert launches == 2;
     wake.screen(true);
     assert timer.task == null;
-    wake.openHome(); // normal Home remains available
+    wake.openHome(++now); // normal Home remains available
     assert launches == 3;
+  }
+
+  private void wakeOrdering() {
+    interactive = true;
+    wake.screen(true);
+    now += 650;
+    timer.fire();
+    assert launches == 1;
+    wake.openHome(now - 30); // Google TV window predates the launch, delivered late
+    wake.openHome(now);
+    assert launches == 1;
+    wake.openHome(++now); // A fresh Home event must work even one millisecond later.
+    wake.openHome(++now);
+    assert launches == 3;
+
+    wake.screen(false);
+    wake.openHome(now - 10); // queued before the previous screen-off
+    assert launches == 3;
+    wake.openHome(++now); // interactive again, SCREEN_ON has not been delivered yet
+    wake.screen(true);
+    assert timer.task == null && launches == 4;
+    wake.openHome(++now);
+    assert launches == 5;
+
+    wake.screen(false);
+    wake.screen(true);
+    available = false;
+    wake.openHome(++now); // A failed launch must leave the fallback armed.
+    assert timer.task != null && launches == 5;
+    available = true;
+    now += 650;
+    timer.fire();
+    assert launches == 6;
+
+    wake.screen(false);
+    wake.screen(true);
+    available = false;
+    now += 650;
+    timer.fire();
+    available = true;
+    wake.openHome(now - 5);
+    assert launches == 7;
+    wake.openHome(0); // Keep Home available if a vendor omits the event time.
+    assert launches == 8;
   }
 
   private static void artworkSequence() {
@@ -108,6 +164,7 @@ public final class ReliabilityTest {
   public static void main(String[] args) {
     if (!ReliabilityTest.class.desiredAssertionStatus()) throw new IllegalStateException("Use -ea");
     new ReliabilityTest().wakeSequence();
+    new ReliabilityTest().wakeOrdering();
     artworkSequence();
     System.out.println("ReliabilityTest OK");
   }

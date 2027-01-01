@@ -58,7 +58,11 @@ final class TvAccess extends AccessibilityNodeProvider {
     if (!active) return;
     int W = host.getWidth(), H = host.getHeight();
     Rect r =
-        new Rect(x * W / 1280, y * H / 720, (x + w) * W / 1280, Math.min(663, y + h) * H / 720);
+        new Rect(
+            x * W / 1280,
+            y * H / 720,
+            (x + w) * W / 1280,
+            Math.min(y >= 663 ? 720 : 663, y + h) * H / 720);
     if (r.isEmpty()) return;
     targets.put(id, new Target(label, r, run));
     if (selected) cursor = id;

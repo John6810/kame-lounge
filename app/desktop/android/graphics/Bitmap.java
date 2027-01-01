@@ -17,4 +17,8 @@ public final class Bitmap {
   public int getHeight() {
     return picture.getHeight();
   }
+
+  public Bitmap posterFixture() {
+    return new Bitmap(picture.getSubimage(520, 0, 410, 620));
+  }
 }

@@ -103,6 +103,7 @@ final class ListReview {
       }
       Catalog.Selection updated = snapshot.review(entry, key);
       if (updated != snapshot) {
+        if (key != null && !home.fits(updated.stored)) return;
         int position = index;
         home.selection = updated;
         home.saveList();
@@ -165,16 +166,16 @@ final class ListReview {
     if (entries.isEmpty()) return "Aucun titre en attente pour ce profil.";
     if (home.loading || home.blocked)
       return "Le catalogue est incomplet. Les changements seront possibles au prochain chargement"
-                 + " complet.";
+          + " complet.";
     if (entry == null)
       return "Choisis une entrée pour identifier la bonne édition ou retirer son ancienne"
-                 + " référence. Les autres profils restent inchangés.";
+          + " référence. Les autres profils restent inchangés.";
     if (confirm >= 0)
       return choice == choices.size()
           ? "Seule cette référence sera retirée du profil. Les autres titres resteront dans Ma"
-                + " liste."
+              + " liste."
           : "Cette édition restera associée à ce profil, même si elle disparaît temporairement du"
-                + " catalogue.";
+              + " catalogue.";
     if (choices.isEmpty())
       return "Aucune édition disponible. Retour conserve le titre pour le prochain chargement.";
     return "Vérifie l’année et le type de programme. Retour conserve l’entrée en attente.";

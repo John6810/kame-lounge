@@ -6,6 +6,62 @@ import android.app.Activity;
 import java.util.*;
 
 public final class PinPanelTest {
+  private static final class TestHome extends Home {
+    int retries;
+
+    @Override
+    void retryInputs() {
+      retries++;
+      beginInputs();
+    }
+  }
+
+  static void coldInputs() throws Exception {
+    Activity.files.clear();
+    TestHome home = new TestHome();
+    h = home;
+    h.global = h.getSharedPreferences("kame", 0);
+    h.selectProfile(0);
+    h.screen = h.new Screen();
+    h.go(6);
+    h.beginInputs();
+    draw(null);
+    assert h.loading && h.inputsSettling && h.item() == null;
+    assert h.screen.access.targets.get(522).click == null;
+    keys(OK);
+    assert home.retries == 0 && h.zone == 0;
+    h.publishInputs(null, false);
+    draw("entrees-echec");
+    assert h.inputsFailed && h.layout.pins.isEmpty();
+    assert h.screen.access.targets.get(522).label.contains("Réessayer");
+    keys(OK);
+    assert home.retries == 1 && h.zone == 0 && h.inputsSettling;
+    h.publishInputs(Collections.emptyList(), false);
+    draw(null);
+    assert h.screen.access.targets.get(522).label.contains("Aucune entrée");
+    Runnable retry = h.screen.access.targets.get(522).click;
+    retry.run();
+    assert home.retries == 2 && h.inputsSettling;
+    Home.Item console = console("ps5", "PlayStation 5");
+    Home.Item port = console("port", "HDMI 4");
+    h.publishInputs(Arrays.asList(console, port), true);
+    assert h.loading && h.item() == console && h.confirmedInput(console);
+    retry.run();
+    assert home.retries == 2; // The empty state no longer exists.
+    h.pin(console);
+    h.go(0);
+    assert h.loading && h.item() == console;
+    h.inputRemoved("ps5");
+    assert h.item().state == -1 && h.item().title.equals(console.title);
+    assert !h.confirmedInput(console) && h.confirmedInput(port);
+    orderIs("input:ps5");
+    h.publishInputs(Collections.singletonList(port), false);
+    assert h.item() == null;
+    h.publishInputs(Arrays.asList(port, console), false);
+    assert h.loading && h.item() == console;
+    orderIs("input:ps5");
+  }
+
   static Home.Item console(String id, String label) {
     Home.Item input = new Home.Item();
     input.input = true;
@@ -87,6 +143,11 @@ public final class PinPanelTest {
     keys(DOWN, OK);
     orderIs("input:old", "app:com.demo.a");
     h.publishInputs(Collections.singletonList(other), false);
+    keys(OK, OK);
+    h.inputRemoved("other");
+    h.publishInputs(Collections.singletonList(console("other", "Nouvelle console")), false);
+    keys(RIGHT, OK);
+    orderIs("input:old", "app:com.demo.a");
     keys(OK, OK, RIGHT, OK);
     orderIs("input:other", "app:com.demo.a");
     h.publishInputs(Collections.emptyList(), false);
@@ -103,9 +164,10 @@ public final class PinPanelTest {
   }
 
   public static void main(String[] args) throws Exception {
+    coldInputs();
     wake();
     editor();
     System.out.println(
-        "PinPanelTest OK (warm and cold resume, offline edit, reorder, reassociate, profiles)");
+        "PinPanelTest OK (cold retry, catalog delay, hotplug, offline edit, reorder, profiles)");
   }
 }

@@ -59,6 +59,11 @@ final class Artwork {
     return images.get(key);
   }
 
+  String status() {
+    return String.format(
+        Locale.FRANCE, "%.1f / %d Mio", images.size() / 1048576.0, MEMORY / 1048576);
+  }
+
   void begin(Item selected) {
     visible.clear();
     focus = selected == null ? "" : selected.art;

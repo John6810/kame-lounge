@@ -4,31 +4,44 @@ import java.util.function.*;
 
 // All events and the delayed callback run on the main thread.
 final class HomeWake {
-  private final BooleanSupplier enabled, interactive;
-  private final Runnable launch;
+  private final BooleanSupplier enabled, interactive, launch;
+  private final LongSupplier uptime;
   private final Consumer<Runnable> schedule, cancel;
   private final Runnable wake = this::onWake;
-  private boolean pending;
+  private boolean pending, waitingForScreenOn, openedBeforeScreenOn;
+  private long handledThrough = -1;
 
   HomeWake(
       BooleanSupplier enabled,
       BooleanSupplier interactive,
-      Runnable launch,
+      BooleanSupplier launch,
+      LongSupplier uptime,
       Consumer<Runnable> schedule,
       Consumer<Runnable> cancel) {
     this.enabled = enabled;
     this.interactive = interactive;
     this.launch = launch;
+    this.uptime = uptime;
     this.schedule = schedule;
     this.cancel = cancel;
   }
 
   void screen(boolean on) {
     cancelWake();
-    if (on && enabled.getAsBoolean()) {
+    if (!on) {
+      waitingForScreenOn = true;
+      openedBeforeScreenOn = false;
+      // An old window event must not count as a new launch if the receiver
+      // processes it just as the television becomes interactive again.
+      handledThrough = uptime.getAsLong();
+      return;
+    }
+    waitingForScreenOn = false;
+    if (!openedBeforeScreenOn && enabled.getAsBoolean()) {
       pending = true;
       schedule.accept(wake);
     }
+    openedBeforeScreenOn = false;
   }
 
   void cancelWake() {
@@ -39,12 +52,24 @@ final class HomeWake {
   private void onWake() {
     if (!pending) return;
     pending = false;
-    if (enabled.getAsBoolean()) openHome();
+    if (enabled.getAsBoolean() && interactive.getAsBoolean()) launchForWake();
   }
 
-  void openHome() {
-    if (!interactive.getAsBoolean()) return;
-    cancelWake();
-    launch.run();
+  private boolean launchForWake() {
+    long started = uptime.getAsLong();
+    if (!launch.getAsBoolean()) return false;
+    handledThrough = started;
+    return true;
+  }
+
+  void openHome(long eventTime) {
+    // Both timestamps use Android uptime. Ignore a queued window event that was
+    // already generated at wake-up. Never apply a cooldown to a later Home press.
+    if (!interactive.getAsBoolean() || (eventTime > 0 && eventTime <= handledThrough)) return;
+    if (pending) {
+      if (launchForWake()) cancelWake();
+    } else if (waitingForScreenOn) {
+      openedBeforeScreenOn |= launchForWake();
+    } else launch.getAsBoolean();
   }
 }

@@ -1,5 +1,6 @@
 package local.kame.cinema;
 
+import android.content.Context;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
 import android.os.Handler;
@@ -10,35 +11,38 @@ import local.kame.cinema.Home.Item;
 
 /** No tuning or CEC commands. Observe only inputs made visible by Android TV. */
 final class HdmiWatcher extends TvInputManager.TvInputCallback {
+  // Process-wide cap also applies when Android recreates Home during a stuck call.
+  private static final Executor READERS = InputRefresh.readers();
   private final Handler ui = new Handler(Looper.getMainLooper());
   private final Home home;
-  private final ExecutorService worker = Executors.newSingleThreadExecutor();
-  private final TvInputManager manager;
+  private TvInputManager manager;
   private final InputRefresh<List<Item>> refresh;
-  private boolean registered;
+  private boolean registered, closed;
 
   HdmiWatcher(Home home) {
     this.home = home;
-    manager = home.getSystemService(TvInputManager.class);
+    Context app = home.getApplicationContext();
     refresh =
         new InputRefresh<>(
-            worker,
+            READERS,
             ui::post,
-            this::read,
+            () -> read(app),
             home::publishInputs,
             ui::postDelayed,
             ui::removeCallbacks);
   }
 
   void start() {
-    if (worker.isShutdown()) return;
+    if (closed) return;
     home.beginInputs();
-    if (manager == null) {
-      home.publishInputs(null, false);
-      return;
-    }
     if (!registered) {
       try {
+        manager = home.getApplicationContext().getSystemService(TvInputManager.class);
+        if (manager == null) {
+          refresh.stop();
+          home.publishInputs(null, false);
+          return;
+        }
         manager.registerCallback(this, ui);
         registered = true;
       } catch (RuntimeException unavailable) {
@@ -49,9 +53,8 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
   }
 
   void close() {
+    closed = true;
     stop();
-    worker.shutdownNow();
-    ui.removeCallbacksAndMessages(null);
   }
 
   void stop() {
@@ -63,6 +66,7 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
       }
       registered = false;
     }
+    ui.removeCallbacksAndMessages(null);
   }
 
   @Override
@@ -72,7 +76,7 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
 
   @Override
   public void onInputRemoved(String id) {
-    refresh.changed();
+    if (refresh.removed()) home.inputRemoved(id);
   }
 
   @Override
@@ -90,10 +94,12 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
     refresh.changed();
   }
 
-  private List<Item> read() {
+  private static List<Item> read(Context app) {
     try {
+      TvInputManager manager = app.getSystemService(TvInputManager.class);
+      if (manager == null) return null;
       List<TvInputInfo> all = new ArrayList<>(manager.getTvInputList());
-      all.removeIf(t -> !t.isPassthroughInput() || t.isHidden(home));
+      all.removeIf(t -> !t.isPassthroughInput() || t.isHidden(app));
       Set<String> parents = new HashSet<>();
       for (TvInputInfo t : all) if (t.getParentId() != null) parents.add(t.getParentId());
       List<Item> result = new ArrayList<>();
@@ -102,8 +108,8 @@ final class HdmiWatcher extends TvInputManager.TvInputCallback {
         Item a = new Item();
         a.input = true;
         a.id = t.getId();
-        CharSequence name = t.loadCustomLabel(home);
-        if (name == null || name.length() == 0) name = t.loadLabel(home);
+        CharSequence name = t.loadCustomLabel(app);
+        if (name == null || name.length() == 0) name = t.loadLabel(app);
         a.title = name == null ? "Entrée TV" : name.toString();
         a.state = manager.getInputState(a.id);
         a.extra =

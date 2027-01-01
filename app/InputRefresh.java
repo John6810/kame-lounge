@@ -1,6 +1,7 @@
 package local.kame.cinema;
 
-import java.util.concurrent.Executor;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.*;
 import java.util.function.*;
 
 // All state except reading the input snapshot lives on the UI thread.
@@ -11,12 +12,50 @@ final class InputRefresh<T> {
   private final BiConsumer<Runnable, Long> schedule;
   private final Consumer<Runnable> cancel;
   private static final long[] CHECKS_MS = {1500, 4500, 10000, 20000, 35000};
-  private final Runnable changed = this::request;
+  private final Runnable changed = this::onChange;
   private final Runnable retry = this::request;
-  private Runnable deadline;
+  private Runnable deadline, timeout;
   private final Runnable[] checks = new Runnable[CHECKS_MS.length];
-  private volatile int generation;
-  private boolean active, busy, pending, settling, retried;
+  private int generation;
+  private boolean active, scheduled, pending, settling, retried;
+  private Read<T> current;
+
+  // Normally one read at a time. If Binder never returns, leave a second slot for
+  // recovery. Never queue more work or run a rejected read on the main thread.
+  static ThreadPoolExecutor readers() {
+    return new ThreadPoolExecutor(
+        0, 2, 20L, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> new Thread(r, "KAME-HDMI"));
+  }
+
+  // A stuck call may outlive its Activity. Only the application-scoped supplier
+  // is held strongly while reading, and a late answer cannot reach a new cycle.
+  private static final class Read<T> implements Runnable {
+    final WeakReference<InputRefresh<T>> owner;
+    final Supplier<T> read;
+    final boolean provisional;
+    volatile boolean cancelled;
+
+    Read(InputRefresh<T> controller) {
+      owner = new WeakReference<>(controller);
+      read = controller.read;
+      provisional = controller.settling;
+    }
+
+    @Override
+    public void run() {
+      if (cancelled) return;
+      T value;
+      try {
+        value = read.get();
+      } catch (RuntimeException unavailable) {
+        value = null;
+      }
+      T answer = value;
+      InputRefresh<T> controller = owner.get();
+      if (!cancelled && controller != null)
+        controller.main.execute(() -> controller.finish(this, answer));
+    }
+  }
 
   InputRefresh(
       Executor worker,
@@ -45,16 +84,17 @@ final class InputRefresh<T> {
             if (generation != ticket || !active) return;
             if (last) {
               settling = false;
-              // A stuck binder call may never deliver even a null snapshot. Abandon
-              // this generation but continue accepting input callbacks and manual retries.
+              // Bound the final check and its retry together, even if an earlier
+              // provisional read has not returned yet.
               deadline =
                   () -> {
                     if (!active || ticket != generation || deadline == null) return;
                     deadline = null;
-                    generation++;
-                    busy = pending = retried = false;
+                    abandon();
+                    retried = false;
                     cancel.accept(retry);
                     publish.accept(null, false);
+                    drain(); // A hotplug was queued while the last call was stalled.
                   };
               schedule.accept(deadline, 8000L);
             }
@@ -66,14 +106,38 @@ final class InputRefresh<T> {
   }
 
   void changed() {
-    if (!active) return;
-    cancel.accept(changed);
+    if (!active || scheduled) return;
+    scheduled = true;
     schedule.accept(changed, 220L);
+  }
+
+  private void onChange() {
+    scheduled = false;
+    request();
+  }
+
+  // Drop even a completed snapshot waiting on the UI thread if it predates
+  // a removal. The observer invalidates the corresponding card synchronously.
+  boolean removed() {
+    if (!active) return false;
+    abandon();
+    pending = retried = false;
+    cancel.accept(retry);
+    changed();
+    return true;
+  }
+
+  private void abandon() {
+    if (current != null) current.cancelled = true;
+    current = null;
+    if (timeout != null) cancel.accept(timeout);
+    timeout = null;
   }
 
   void stop() {
     generation++;
-    active = busy = pending = settling = retried = false;
+    active = scheduled = pending = settling = retried = false;
+    abandon();
     cancel.accept(changed);
     cancel.accept(retry);
     clearDeadline();
@@ -87,45 +151,56 @@ final class InputRefresh<T> {
 
   private void request() {
     if (!active) return;
-    if (busy) {
+    if (current != null) {
       pending = true;
       return;
     }
-    busy = true;
-    final int ticket = generation;
-    // A snapshot requested before the final deadline can still arrive after it.
-    final boolean provisional = settling;
-    worker.execute(
-        () -> {
-          if (ticket != generation) return;
-          T snapshot = read.get();
-          main.execute(
-              () -> {
-                if (!active || ticket != generation) return;
-                busy = false;
-                if (snapshot != null) {
-                  if (!provisional) clearDeadline();
-                  cancel.accept(retry);
-                  retried = false;
-                  publish.accept(snapshot, provisional);
-                } else if (!provisional) {
-                  // A failed read is not an empty input list. Give the service one more
-                  // chance, then expose an explicit retry instead of an endless spinner.
-                  cancel.accept(retry);
-                  if (retried) {
-                    retried = false;
-                    clearDeadline();
-                    publish.accept(null, false);
-                  } else {
-                    retried = true;
-                    schedule.accept(retry, 2000L);
-                  }
-                }
-                if (pending) {
-                  pending = false;
-                  request();
-                }
-              });
-        });
+    cancel.accept(retry);
+    Read<T> call = current = new Read<>(this);
+    if (deadline == null) {
+      timeout =
+          () -> {
+            if (current != call) return;
+            abandon();
+            if (!call.provisional) {
+              retried = false;
+              publish.accept(null, false);
+            }
+            drain();
+          };
+      schedule.accept(timeout, 8000L);
+    }
+    try {
+      worker.execute(call);
+    } catch (RejectedExecutionException saturated) {
+      finish(call, null);
+    }
+  }
+
+  private void finish(Read<T> call, T snapshot) {
+    if (!active || current != call) return;
+    abandon();
+    if (snapshot != null) {
+      if (!call.provisional) clearDeadline();
+      retried = false;
+      publish.accept(snapshot, call.provisional);
+    } else if (!call.provisional) {
+      if (retried) {
+        retried = false;
+        clearDeadline();
+        publish.accept(null, false);
+      } else {
+        retried = true;
+        schedule.accept(retry, 2000L);
+      }
+    }
+    drain();
+  }
+
+  private void drain() {
+    if (pending) {
+      pending = false;
+      request();
+    }
   }
 }
