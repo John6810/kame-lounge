@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.CRC32;
 
-/** The file format covers only KAME preferences. Never serialize arbitrary Java objects. */
+/** The file format covers only Kame Lounge preferences. Never serialize arbitrary Java objects. */
 final class BackupStore {
   static final String QUICK = "quick", SECOND = "second", UNDO = "undo", PENDING = "pending";
   static final String DAMAGED = "damaged";
@@ -278,7 +278,7 @@ final class BackupStore {
   }
 
   private static void check(boolean ok) throws IOException {
-    if (!ok) throw new IOException("Sauvegarde KAME incompatible ou endommagée");
+    if (!ok) throw new IOException("Sauvegarde " + Brand.NAME + " incompatible ou endommagée");
   }
 
   static byte[] read(InputStream input) throws IOException {

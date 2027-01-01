@@ -1196,11 +1196,11 @@ public class Home extends Activity {
     "Listes · À identifier",
     "Gérer les épingles",
     "Position au retour Home",
-    "Toujours afficher KAME au réveil",
+    "Afficher " + Brand.NAME + " au réveil",
     "Service du bouton Home",
     "Garder les épingles HDMI absentes",
     "Sauvegarde et restauration",
-    "Diagnostic KAME",
+    Brand.DIAGNOSTIC,
     "Réglages de la TV"
   };
   int settings;
@@ -2708,7 +2708,9 @@ public class Home extends Activity {
               ? "Réglages"
               : settings == ROWS ? SETTINGS[1] : settings == MASKS ? SETTINGS[HIDDEN] : SETTINGS[0];
       txt(
-          settings == GENERAL ? "KAME    /    2.5     •     RÉGLAGES" : "RÉGLAGES    /    KAME",
+          settings == GENERAL
+              ? Brand.NAME + "    /    " + Brand.VERSION + "     •     RÉGLAGES"
+              : "RÉGLAGES    /    " + Brand.NAME,
           224,
           52,
           16,
@@ -3013,7 +3015,7 @@ public class Home extends Activity {
       }
       if (compact) {
         box(0, 0, 91, 720, 0, 0xff0d1626);
-        txt("K", 33, 60, 35, gold, 48);
+        txt("KL", 24, 60, 32, gold, 58);
         for (int i = 0; i < nav.length; i++) {
           int y = 125 + i * 52;
           if (i == page) box(17, y, 56, 43, 12, 0xff30384a);
@@ -3025,8 +3027,8 @@ public class Home extends Activity {
       } else {
         box(0, 0, 183, 720, 0, 0xff0d1626);
         box(182, 0, 1, 720, 0, 0xff263044);
-        txt("K A M E", 25, 56, 29, gold, 150);
-        txt("CINÉMATHÈQUE", 26, 82, 14, muted, 150);
+        txt("Kame", 25, 51, 30, gold, 150);
+        txt("Lounge", 25, 82, 28, white, 150);
         for (int i = 0; i < nav.length; i++) {
           int y = 125 + i * 52;
           boolean focus = zone == 1 && menu == i;

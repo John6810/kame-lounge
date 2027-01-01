@@ -36,8 +36,8 @@ final class Diagnostic25 {
       h.loading ? "Chargement…" : stats[3] + " sur " + h.library.size(),
       published(h,stats[0]), published(h,stats[1]), published(h,stats[2]),
       h.review.count() == 0 ? "À jour" : h.review.count() + " en attente"};
-    s.txt("K A M E    /    " + h.profileName(h.profile), 80, 60, 17, s.gold, 960);
-    s.txt("Diagnostic KAME", 78, 118, 38, s.white, 1094);
+    s.txt(Brand.NAME + "    /    " + h.profileName(h.profile), 80, 60, 17, s.gold, 960);
+    s.txt(Brand.DIAGNOSTIC, 78, 118, 38, s.white, 1094);
     s.txt("Accueil et entrées", 80, 171, 21, s.white, 530);
     s.txt("Titres publiés sur la TV", 653, 171, 21, s.white, 535);
     for (int i=0; i<fields.length; i++) {
@@ -47,7 +47,7 @@ final class Diagnostic25 {
       s.txt(values[i],x+269,y+31,18,s.gold,266);
       s.access.add(4700+i, Home.join(fields[i],values[i]),x,y,547,49,false,null);
     }
-    String note = "Un retour confirmé indique que KAME a reçu la demande et a repris la main. Le catalogue dépend des titres publiés par les applications.";
+    String note = "Un retour confirmé indique que " + Brand.NAME + " a reçu la demande et a repris la main. Le catalogue dépend des titres publiés par les applications.";
     s.lines(note,82,568,1108,17,2);
     s.box(80,620,242,48,11,s.gold);
     s.txt("Fermer",161,652,20,s.ink,151);

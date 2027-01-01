@@ -48,7 +48,7 @@ final class Profiles {
   static void draw(Home h, Home.Screen s) {
     s.box(0, 0, 1280, 720, 0, 0xe5090f1c);
     s.box(114, 105, 1052, 509, 30, 0xff142237);
-    s.txt("K A M E     /     PROFILS", 166, 167, 16, s.gold, 900);
+    s.txt(Brand.NAME + "     /     PROFILS", 166, 167, 16, s.gold, 900);
     s.txt("Qui regarde ?", 164, 222, 38, s.white, 850);
     for (int i = 0; i < HomeLayout.PROFILES; i++) {
       int id = i, x = 168 + i * 240;

@@ -238,7 +238,7 @@ final class Options24 {
     }
     String heading = mode == LINK ? "Confirmer l’édition" : mode == TITLE ? "Options du titre" : "Filtres rapides";
     String[] lines = labels();
-    s.txt("K A M E    /    " + h.profileName(h.profile), 87, 68, 17, s.gold, 940);
+    s.txt(Brand.NAME + "    /    " + h.profileName(h.profile), 87, 68, 17, s.gold, 940);
     s.txt(heading, 85, 129, 39, s.white, 1050);
     s.txt(
         titleMode()

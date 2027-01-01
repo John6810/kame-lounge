@@ -161,7 +161,7 @@ final class Backup {
     if (message != null)
       show(
           new AlertDialog.Builder(home)
-              .setTitle("Sauvegardes KAME")
+              .setTitle(Brand.BACKUPS)
               .setMessage(message)
               .setCancelable(false));
     io.execute(
@@ -212,7 +212,7 @@ final class Backup {
                     home.toast("Aucune copie disponible à cet emplacement.");
                   else
                     home.toast(
-                        "Échec de la copie. Vérifie le fichier KAME et l’espace disponible.");
+                        "Échec de la copie. Vérifie le fichier " + Brand.NAME + " et l’espace disponible.");
                 });
           }
         });
@@ -253,7 +253,7 @@ final class Backup {
       return;
     }
     menu(
-        "Sauvegardes KAME",
+        Brand.BACKUPS,
         new String[] {
           "Sauvegarder sur cette TV",
           "Restaurer une copie de cette TV",
@@ -654,7 +654,7 @@ final class Backup {
             .setType(export ? "application/octet-stream" : "*/*");
     if (export) {
       String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-      intent.putExtra(Intent.EXTRA_TITLE, "KAME-2.5-" + stamp + ".kame");
+      intent.putExtra(Intent.EXTRA_TITLE, Brand.exportName(stamp));
     }
     try {
       ComponentName target = intent.resolveActivity(home.getPackageManager());
@@ -714,7 +714,7 @@ final class Backup {
             }
           },
           verified -> {
-            if (verified) home.toast("Fichier KAME exporté et vérifié.");
+            if (verified) home.toast("Fichier " + Brand.NAME + " exporté et vérifié.");
             else
               fallback(
                   request,

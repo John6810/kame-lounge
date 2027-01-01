@@ -293,7 +293,7 @@ final class PinPanel {
   }
 
   void draw(Screen s) {
-    s.txt("KAME    /    " + home.profileName(home.profile), 70, 49, 18, s.gold, 680);
+    s.txt(Brand.NAME + "    /    " + home.profileName(home.profile), 70, 49, 18, s.gold, 680);
     boolean choosing = mode == Mode.SOURCE || mode == Mode.ASSOCIATE;
     s.txt(choosing ? "Nouvelle entrée" : "Gérer les épingles", 68, 96, 36, s.white, 520);
     drawRows(s);

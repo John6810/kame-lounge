@@ -6,6 +6,7 @@
 
 | Version | Code Android | Évolution | Installation |
 | --- | ---: | --- | --- |
+| [2.5.1](https://github.com/John6810/kame-lounge/releases/tag/v2.5.1) | 27 | Nouveau nom, nouvelle bannière et menus Kame Lounge. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.5.1/Kame-Lounge-v2.5.1.apk) |
 | [2.5](https://github.com/John6810/kame-lounge/releases/tag/v2.5) | 26 | Raccourcis cinéma, choix de la source, épingles HDMI absentes, diagnostic Home et réveil, restauration par catégorie. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.5/KAME-V2.5.apk) |
 | [2.4](https://github.com/John6810/kame-lounge/releases/tag/v2.4) | 25 | Soirée à deux, filtres de recherche, éditions, diagnostic et sauvegardes par profil. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.4/KAME-V2.4.apk) |
 | [2.3](https://github.com/John6810/kame-lounge/releases/tag/v2.3) | 24 | Mode cinéma, thèmes, changement rapide de profil, gestion des épingles et sauvegardes. | [APK](https://github.com/John6810/kame-lounge/releases/download/v2.3/KAME-V2.3.apk) |
@@ -34,4 +35,4 @@ Les APK des [publications GitHub](https://github.com/John6810/kame-lounge/releas
 
 L’historique public a été reconstitué par version. Le code Java, les manifestes et les ressources des applications sont conservés. Les scripts de compilation sont adaptés à un environnement sans clé de publication. Les visuels de l’interface sont issus du simulateur PC, avec des données fictives.
 
-Dans `app/`, lancer `./test.ps1` pour exécuter les 17 suites de tests PC avec des données fictives.
+Dans `app/`, lancer `./test.ps1` pour exécuter les 18 suites de tests PC avec des données fictives.

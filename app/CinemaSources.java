@@ -81,7 +81,7 @@ final class CinemaSources {
     final Home.Item shown = card;
     List<Home.Item> choices = card.sources;
     int first = Math.max(0, Math.min(index - 2, choices.size() - 6));
-    s.txt("K A M E     /     SOURCES", 81, 69, 17, s.gold, 860);
+    s.txt(Brand.NAME + "     /     SOURCES", 81, 69, 17, s.gold, 860);
     s.txt(card.title, 79, 125, 38, s.white, 1095);
     s.txt("Choisir une destination", 81, 178, 21, s.white, 680);
     s.txt((index + 1) + " / " + choices.size(), 680, 178, 18, s.muted, 125);
@@ -107,7 +107,7 @@ final class CinemaSources {
     s.txt(pick.provider(), 844, 252, 25, s.gold, 330);
     s.lines(Home.first(pick.meta(), pick.label()), 844, 295, 319, 18, 3);
     String info = pick.type == 1 ? "Cette destination ouvre la fiche de la série. Elle ne remplace pas la reprise d’un épisode."
-        : "Pour une série, KAME retient ce choix sur ce profil quand la même destination est disponible.";
+        : "Pour cette série, " + Brand.NAME + " retient ton choix sur ce profil si la même destination reste disponible.";
     if (pick.type == 0) info = "Selon la plateforme, la fiche du film ou le lecteur s’ouvrira.";
     s.lines(info, 844, 414, 316, 18, 6);
     s.txt("↑ ↓   Choisir       OK   Ouvrir       Retour   Annuler", 80, 669, 18, s.muted, 1060);

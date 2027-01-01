@@ -28,5 +28,6 @@ Usage25Test • Retour clavier, dernier résultat disparu, genre absent, mise à
 Usage25Test • Épingle grisée par profil, réessai sans commutation, retour de la même entrée
 Usage25Test • Ancien choix sans année, annulation par défaut et rattachement confirmé à la bonne édition et au bon profil
 Usage25Test • Diagnostic avec compteurs par titre, par plateforme et confirmations locales simulées
+BrandTest OK (nom Android, service Home, menus, diagnostic et export)
 RemoteTest OK (Home, TvAccess, profils, rangées, entrées, favoris, épisodes)
 SalonTest OK (sélecteur rapide, thèmes, cinéma, masquage, lecture, suggestions, réglages)
